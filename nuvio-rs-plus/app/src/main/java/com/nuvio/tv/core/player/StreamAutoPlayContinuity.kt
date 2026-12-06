@@ -97,10 +97,6 @@ object StreamAutoPlayContinuityPolicy {
     }
 
     fun languageEvidence(stream: Stream): StreamLanguageEvidence {
-        if (StreamAudioLanguageHint.isLikelyCzechAudio(stream)) {
-            return StreamLanguageEvidence(setOf("cs"), "shared-czech-audio-hint")
-        }
-
         val structured = stream.clientResolve?.stream?.raw?.parsed?.languages.orEmpty()
             .map(::normalizeLanguage)
             .filter { it.isNotBlank() && it !in UNKNOWN_LANGUAGE_CODES }
@@ -124,6 +120,10 @@ object StreamAutoPlayContinuityPolicy {
             .toSet()
         if (fromFiles.isNotEmpty()) {
             return StreamLanguageEvidence(fromFiles, "filename")
+        }
+
+        if (StreamAudioLanguageHint.isLikelyCzechAudio(stream)) {
+            return StreamLanguageEvidence(setOf("cs"), "shared-czech-audio-hint")
         }
 
         val explicitAudioText = listOfNotNull(stream.name, stream.title, stream.description)
