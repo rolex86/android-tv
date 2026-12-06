@@ -15,6 +15,38 @@ class StreamAutoPlayContinuityTest {
         assertEquals(listOf(preferred), best(listOf(other, preferred), "Prehraj.to", listOf("cs")))
     }
 
+    @Test fun `czech flag style hint in stream name is also used by autoplay`() {
+        val preferred = stream(
+            addon = "Prehraj.to",
+            filename = "Series.S01E02.1080p.mkv",
+            name = "[CZ] Series 1080p",
+            binge = "group",
+        )
+        val other = stream(
+            addon = "Webshare",
+            filename = "Series.Other.S01E02.EN.2160p.mkv",
+            binge = "other",
+        )
+        val continuity = StreamAutoPlayContinuity(
+            preferredProvider = "Prehraj.to",
+            preferredLanguages = listOf("cs"),
+            preferredBingeGroup = "group",
+            currentFilename = "Series.S01E01.1080p.mkv",
+            currentSeason = 1,
+            currentEpisode = 1,
+            nextSeason = 1,
+            nextEpisode = 2,
+        )
+        assertEquals(
+            listOf(preferred),
+            StreamAutoPlayContinuityPolicy.bestCandidates(listOf(other, preferred), continuity),
+        )
+        assertEquals(
+            setOf("cs"),
+            StreamAutoPlayContinuityPolicy.languageEvidence(preferred).languages,
+        )
+    }
+
     @Test fun `required language wins before provider`() {
         val wrong = stream("Prehraj.to", "Series.S01E02.EN.1080p.mkv")
         val correct = stream("Webshare", "Series.S01E02.CZ.1080p.mkv")

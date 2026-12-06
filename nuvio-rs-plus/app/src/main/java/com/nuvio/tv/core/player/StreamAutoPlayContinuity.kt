@@ -1,5 +1,6 @@
 package com.nuvio.tv.core.player
 
+import com.nuvio.tv.core.streams.StreamAudioLanguageHint
 import com.nuvio.tv.domain.model.Stream
 import com.nuvio.tv.ui.screens.player.PlayerSubtitleUtils
 import com.nuvio.tv.ui.util.LANGUAGE_NAME_ALIASES
@@ -96,6 +97,10 @@ object StreamAutoPlayContinuityPolicy {
     }
 
     fun languageEvidence(stream: Stream): StreamLanguageEvidence {
+        if (StreamAudioLanguageHint.isLikelyCzechAudio(stream)) {
+            return StreamLanguageEvidence(setOf("cs"), "shared-czech-audio-hint")
+        }
+
         val structured = stream.clientResolve?.stream?.raw?.parsed?.languages.orEmpty()
             .map(::normalizeLanguage)
             .filter { it.isNotBlank() && it !in UNKNOWN_LANGUAGE_CODES }
