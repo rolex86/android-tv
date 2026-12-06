@@ -38,20 +38,48 @@ object StreamAutoPlayContinuityPolicy {
             .filter { it.isNotBlank() && it !in UNKNOWN_LANGUAGE_CODES }
             .distinct()
 
+        val provider = continuity.preferredProvider?.trim()?.takeIf { it.isNotEmpty() }
+
         if (preferredLanguages.isNotEmpty()) {
             val evidence = candidates.associateWith(::languageEvidence)
-            val bestLanguageRank = candidates.minOfOrNull { stream ->
-                languageRank(evidence.getValue(stream), preferredLanguages)
-            }?.takeIf { it < NO_LANGUAGE_MATCH }
 
-            if (bestLanguageRank == null) return emptyList()
-
+            // Known mismatches are hard rejects. Unknown language is not a mismatch by itself.
             candidates = candidates.filter { stream ->
-                languageRank(evidence.getValue(stream), preferredLanguages) == bestLanguageRank
+                val streamEvidence = evidence.getValue(stream)
+                !streamEvidence.isKnown ||
+                    languageRank(streamEvidence, preferredLanguages) < NO_LANGUAGE_MATCH
+            }
+            if (candidates.isEmpty()) return emptyList()
+
+            // A manually preferred provider with strong episode/release continuity is allowed to
+            // continue even when the next stream has no reliable language metadata. This is the
+            // normal case for providers that omit audio-language hints between episodes.
+            val preferredContinuityCandidates = provider?.let { preferred ->
+                candidates.filter { stream ->
+                    stream.addonName.equals(preferred, ignoreCase = true) &&
+                        releaseRank(stream, continuity) <= STRONG_RELEASE_CONTINUITY_RANK
+                }
+            }.orEmpty()
+            if (preferredContinuityCandidates.isNotEmpty()) {
+                candidates = preferredContinuityCandidates
+            } else {
+                // Otherwise prefer confirmed requested language over unknown language.
+                val bestLanguageRank = candidates.minOfOrNull { stream ->
+                    languageRank(evidence.getValue(stream), preferredLanguages)
+                }?.takeIf { it < NO_LANGUAGE_MATCH }
+
+                if (bestLanguageRank != null) {
+                    candidates = candidates.filter { stream ->
+                        languageRank(evidence.getValue(stream), preferredLanguages) == bestLanguageRank
+                    }
+                } else {
+                    // Unknown-only candidates without strong provider/release continuity are
+                    // intentionally left unresolved so the caller can show the picker.
+                    return emptyList()
+                }
             }
         }
 
-        val provider = continuity.preferredProvider?.trim()?.takeIf { it.isNotEmpty() }
         if (provider != null) {
             val preferredProviderStreams = candidates.filter {
                 it.addonName.equals(provider, ignoreCase = true)
@@ -240,5 +268,6 @@ object StreamAutoPlayContinuityPolicy {
         """(?iu)(?<![\p{L}\p{N}])(?:sub(?:s|title|titles)?|tit|titulky|srt|vtt)[\s._/+:()\-]{1,12}[\p{L}]{2,20}(?![\p{L}\p{N}])"""
     )
     private val UNKNOWN_LANGUAGE_CODES = setOf("und", "unknown", "unk", "none")
+    private const val STRONG_RELEASE_CONTINUITY_RANK = 3
     private const val NO_LANGUAGE_MATCH = 10_000
 }

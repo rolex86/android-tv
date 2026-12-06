@@ -28,10 +28,46 @@ class StreamAutoPlayContinuityTest {
         assertEquals(setOf("cs", "en"), StreamAutoPlayContinuityPolicy.languageEvidence(multilingual).languages)
     }
 
-    @Test fun `confirmed desired language beats unknown and all unknown opens picker`() {
-        val unknown = stream("Prehraj.to", "Series.S01E02.1080p.mkv")
-        val czech = stream("Webshare", "Series.S01E02.CZ.1080p.mkv")
-        assertEquals(listOf(czech), best(listOf(unknown, czech), "Prehraj.to", listOf("cs")))
+    @Test fun `unknown language on preferred provider continues when release continuity is strong`() {
+        val preferredUnknown = stream("Prehraj.to", "Series.S01E02.1080p.mkv", binge = "group")
+        val otherConfirmed = stream("Webshare", "Series.Other.S01E02.CZ.2160p.mkv", binge = "other")
+        val continuity = StreamAutoPlayContinuity(
+            preferredProvider = "Prehraj.to",
+            preferredLanguages = listOf("cs"),
+            preferredBingeGroup = "group",
+            currentFilename = "Series.S01E01.1080p.mkv",
+            currentSeason = 1,
+            currentEpisode = 1,
+            nextSeason = 1,
+            nextEpisode = 2,
+        )
+        assertEquals(
+            listOf(preferredUnknown),
+            StreamAutoPlayContinuityPolicy.bestCandidates(listOf(otherConfirmed, preferredUnknown), continuity),
+        )
+    }
+
+    @Test fun `explicit wrong language on preferred provider is rejected`() {
+        val preferredEnglish = stream("Prehraj.to", "Series.S01E02.EN.1080p.mkv", binge = "group")
+        val otherCzech = stream("Webshare", "Series.Other.S01E02.CZ.1080p.mkv", binge = "other")
+        val continuity = StreamAutoPlayContinuity(
+            preferredProvider = "Prehraj.to",
+            preferredLanguages = listOf("cs"),
+            preferredBingeGroup = "group",
+            currentFilename = "Series.S01E01.1080p.mkv",
+            currentSeason = 1,
+            currentEpisode = 1,
+            nextSeason = 1,
+            nextEpisode = 2,
+        )
+        assertEquals(
+            listOf(otherCzech),
+            StreamAutoPlayContinuityPolicy.bestCandidates(listOf(preferredEnglish, otherCzech), continuity),
+        )
+    }
+
+    @Test fun `unknown only without strong continuity opens picker`() {
+        val unknown = stream("Prehraj.to", "Unrelated.Release.1080p.mkv", binge = "other")
         assertTrue(best(listOf(unknown), "Prehraj.to", listOf("cs")).isEmpty())
     }
 
