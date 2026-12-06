@@ -14,6 +14,8 @@ import com.nuvio.tv.core.connection.StreamConnectionFit
 import com.nuvio.tv.core.debrid.DirectDebridPlayableResult
 import com.nuvio.tv.core.network.NetworkResult
 import kotlinx.coroutines.sync.withLock
+import com.nuvio.tv.core.player.StreamAutoPlayContinuity
+import com.nuvio.tv.core.player.StreamAutoPlayContinuityPolicy
 import com.nuvio.tv.core.player.StreamAutoPlaySelector
 import com.nuvio.tv.data.local.PlayerSettings
 import com.nuvio.tv.data.local.StreamAutoPlayMode
@@ -144,6 +146,10 @@ private fun Stream.isReadyForDebridPreparation(): Boolean =
 
 internal fun PlayerRuntimeController.showSourcesPanel() {
     autoSourceRecovery?.cancel()
+    com.nuvio.tv.core.diagnostics.RemoteDebugConsole.record(
+        "AUTO_SOURCE",
+        "manual_picker=source profile=$profileId currentProvider=${currentAddonName?.take(70) ?: "-"}"
+    )
     _uiState.update {
         it.copy(
             showSourcesPanel = true,
@@ -880,6 +886,17 @@ internal fun PlayerRuntimeController.switchToSourceStream(
     stream: Stream,
     resumeSavedProgress: Boolean = true
 ) {
+    if (_uiState.value.showSourcesPanel && contentType in listOf("series", "tv")) {
+        contentId?.let { cid ->
+            scope.launch(kotlinx.coroutines.NonCancellable) {
+                bingeGroupCacheDataStore.savePreferredProvider(cid, stream.addonName)
+            }
+        }
+        com.nuvio.tv.core.diagnostics.RemoteDebugConsole.record(
+            "AUTO_SOURCE",
+            "manual_provider_change profile=$profileId provider=${stream.addonName.take(70)}"
+        )
+    }
     if (!resumeSavedProgress) {
         pendingResumeProgress = null
         _uiState.update { it.copy(pendingSeekPosition = null) }
@@ -1532,6 +1549,17 @@ internal fun PlayerRuntimeController.switchToEpisodeStream(
     isAutoPlay: Boolean = false
 ) {
     autoSourceRecovery?.cancel()
+    if (!isAutoPlay && _uiState.value.showEpisodeStreams) {
+        contentId?.let { cid ->
+            scope.launch(kotlinx.coroutines.NonCancellable) {
+                bingeGroupCacheDataStore.savePreferredProvider(cid, stream.addonName)
+            }
+        }
+        com.nuvio.tv.core.diagnostics.RemoteDebugConsole.record(
+            "AUTO_SOURCE",
+            "manual_provider_change profile=$profileId provider=${stream.addonName.take(70)}"
+        )
+    }
     if (openExternalStreamInBrowser(stream = stream, fromEpisodePanel = true)) {
         return
     }
@@ -1864,6 +1892,10 @@ private fun PlayerRuntimeController.switchToEpisodeStreamCommon(
 }
 
 internal fun PlayerRuntimeController.showEpisodeStreamPicker(video: Video, forceRefresh: Boolean = true) {
+    com.nuvio.tv.core.diagnostics.RemoteDebugConsole.record(
+        "AUTO_SOURCE",
+        "manual_picker=episode profile=$profileId target=S${video.season ?: "-"}E${video.episode ?: "-"}"
+    )
     _uiState.update {
         it.copy(
             showEpisodesPanel = true,
@@ -2036,26 +2068,42 @@ internal fun PlayerRuntimeController.playNextEpisode(userInitiated: Boolean = fa
             } else {
                 playerSettings.streamAutoPlayMode
             }
-            val effectiveSource = if (shouldAutoSelectInManualMode) {
-                StreamAutoPlaySource.ALL_SOURCES
-            } else {
-                playerSettings.streamAutoPlaySource
-            }
-            val effectiveSelectedAddons = if (shouldAutoSelectInManualMode) {
-                emptySet()
-            } else {
-                playerSettings.streamAutoPlaySelectedAddons
-            }
-            val effectiveSelectedPlugins = if (shouldAutoSelectInManualMode) {
-                emptySet()
-            } else {
-                playerSettings.streamAutoPlaySelectedPlugins
-            }
-            val effectiveRegex = if (shouldAutoSelectInManualMode) {
-                ""
-            } else {
-                playerSettings.streamAutoPlayRegex
-            }
+            // Manual next-episode continuation must not bypass the user's strict source filters.
+            val effectiveSource = playerSettings.streamAutoPlaySource
+            val effectiveSelectedAddons = playerSettings.streamAutoPlaySelectedAddons
+            val effectiveSelectedPlugins = playerSettings.streamAutoPlaySelectedPlugins
+            val effectiveRegex = if (shouldAutoSelectInManualMode) "" else playerSettings.streamAutoPlayRegex
+
+            val storedPreferredProvider = contentId?.let { bingeGroupCacheDataStore.getPreferredProvider(it) }
+            val currentAudioLanguage = state.audioTracks
+                .getOrNull(state.selectedAudioTrackIndex)
+                ?.language
+                ?.takeIf { it.isNotBlank() && !it.equals("und", true) && !it.equals("unknown", true) }
+            val profileAudioLanguages = resolvePreferredAudioLanguages(
+                preferredAudioLanguage = playerSettings.preferredAudioLanguage,
+                secondaryPreferredAudioLanguage = playerSettings.secondaryPreferredAudioLanguage,
+                deviceLanguages = resolveDeviceAudioLanguages(),
+                contentOriginalLanguage = contentLanguage,
+            )
+            val continuityLanguages = (listOfNotNull(currentAudioLanguage) + profileAudioLanguages).distinct()
+            val continuity = StreamAutoPlayContinuity(
+                preferredProvider = storedPreferredProvider ?: currentAddonName,
+                preferredLanguages = continuityLanguages,
+                preferredBingeGroup = currentStreamBingeGroup,
+                currentFilename = currentFilename,
+                currentSeason = state.currentSeason,
+                currentEpisode = state.currentEpisode,
+                nextSeason = nextVideo.season,
+                nextEpisode = nextVideo.episode,
+            )
+            com.nuvio.tv.core.diagnostics.RemoteDebugConsole.record(
+                "AUTO_SOURCE",
+                "profile=$profileId mode=${playerSettings.streamAutoPlayMode} " +
+                    "preferenceOrigin=${if (storedPreferredProvider != null) "manual" else "current-stream"} " +
+                    "preferredProvider=${continuity.preferredProvider?.take(70) ?: "-"} " +
+                    "currentProvider=${currentAddonName?.take(70) ?: "-"} " +
+                    "requestedLanguages=${continuityLanguages.joinToString(",").ifBlank { "-" }}"
+            )
             var selectedStream: Stream? = null
             var lastSuccessData: List<AddonStreams>? = null
             var autoSelectTriggered = false
@@ -2085,7 +2133,8 @@ internal fun PlayerRuntimeController.playNextEpisode(userInitiated: Boolean = fa
                         null
                     },
                     preferBingeGroupInSelection = playerSettings.streamAutoPlayPreferBingeGroupForNextEpisode,
-                    bingeGroupOnly = bingeGroupOnlyManualMode
+                    bingeGroupOnly = bingeGroupOnlyManualMode,
+                    continuity = continuity,
                 )
             }
 
@@ -2093,63 +2142,15 @@ internal fun PlayerRuntimeController.playNextEpisode(userInitiated: Boolean = fa
                 if (currentStreamBingeGroup == null || !playerSettings.streamAutoPlayPreferBingeGroupForNextEpisode) return null
                 val orderedStreams = StreamAutoPlaySelector.orderAddonStreams(data, installedAddonOrder, preferredServerNames)
                 val allStreams = orderedStreams.flatMap { it.streams }
-                // Early: binge group + filename match (most precise)
-                val nextFilename = com.nuvio.tv.core.player.FilenameEpisodeMatcher.buildNextFilename(
-                    filename = currentFilename.orEmpty(),
-                    currentSeason = _uiState.value.currentSeason,
-                    currentEpisode = _uiState.value.currentEpisode ?: 0,
-                    nextSeason = nextVideo.season,
-                    nextEpisode = nextVideo.episode ?: 0
-                ) ?: currentFilename?.takeIf { it.isNotBlank() }
                 com.nuvio.tv.core.diagnostics.RemoteDebugConsole.record(
                     "BINGE_MATCH",
-                    "season=${_uiState.value.currentSeason} episode=${_uiState.value.currentEpisode} " +
+                    "season=${state.currentSeason} episode=${state.currentEpisode} " +
                         "nextSeason=${nextVideo.season} nextEpisode=${nextVideo.episode} " +
                         "currentFilename=${currentFilename?.take(110) ?: "-"} " +
-                        "expectedFilename=${nextFilename?.take(110) ?: "-"} " +
-                        "groupPresent=${!currentStreamBingeGroup.isNullOrBlank()} candidates=${allStreams.size}"
+                        "groupPresent=${!currentStreamBingeGroup.isNullOrBlank()} candidates=${allStreams.size} " +
+                        "preferredProvider=${continuity.preferredProvider?.take(70) ?: "-"}"
                 )
-                if (nextFilename != null) {
-                    val bingeAndFilename = allStreams.firstOrNull { stream ->
-                        !stream.isExternal() &&
-                            stream.behaviorHints?.bingeGroup == currentStreamBingeGroup &&
-                            com.nuvio.tv.core.player.FilenameEpisodeMatcher.matches(
-                                stream.behaviorHints?.filename, nextFilename
-                            )
-                    }
-                    com.nuvio.tv.core.diagnostics.RemoteDebugConsole.record(
-                        "BINGE_FILENAME_RESULT",
-                        "matched=${bingeAndFilename != null} " +
-                            "name=${bingeAndFilename?.behaviorHints?.filename?.take(110) ?: "-"} " +
-                            "addon=${bingeAndFilename?.addonName ?: "-"}"
-                    )
-                    if (bingeAndFilename != null) return bingeAndFilename
-                }
-                // Same release family: episode titles legitimately change between episodes.
-                // Stay within the selected binge group and match series prefix, episode number and container.
-                val familyMatch = allStreams.firstOrNull { stream ->
-                    !stream.isExternal() &&
-                        stream.behaviorHints?.bingeGroup == currentStreamBingeGroup &&
-                        com.nuvio.tv.core.player.FilenameEpisodeMatcher.matchesNextRelease(
-                            currentFilename = currentFilename.orEmpty(),
-                            candidateFilename = stream.behaviorHints?.filename,
-                            currentSeason = _uiState.value.currentSeason,
-                            currentEpisode = _uiState.value.currentEpisode ?: 0,
-                            nextSeason = nextVideo.season,
-                            nextEpisode = nextVideo.episode ?: 0
-                        )
-                }
-                com.nuvio.tv.core.diagnostics.RemoteDebugConsole.record(
-                    "BINGE_RELEASE_RESULT",
-                    "matched=${familyMatch != null} name=${familyMatch?.behaviorHints?.filename?.take(110) ?: "-"}"
-                )
-                if (familyMatch != null) return familyMatch
-                com.nuvio.tv.core.diagnostics.RemoteDebugConsole.record(
-                    "BINGE_FALLBACK",
-                    "reason=${if (nextFilename == null) "no_expected_filename" else "no_filename_match"} action=binge_group_only"
-                )
-                // Early fallback: binge group alone
-                return StreamAutoPlaySelector.selectAutoPlayStreamAsync(
+                val selected = StreamAutoPlaySelector.selectAutoPlayStreamAsync(
                     streams = allStreams,
                     mode = effectiveMode,
                     regexPattern = effectiveRegex,
@@ -2160,26 +2161,21 @@ internal fun PlayerRuntimeController.playNextEpisode(userInitiated: Boolean = fa
                     selectedPlugins = effectiveSelectedPlugins,
                     preferredBingeGroup = currentStreamBingeGroup,
                     preferBingeGroupInSelection = true,
-                    bingeGroupOnly = true
+                    bingeGroupOnly = true,
+                    continuity = continuity,
                 )
-            }
-
-            fun tryFilenameOnly(data: List<AddonStreams>): Stream? {
-                val nextFilename = com.nuvio.tv.core.player.FilenameEpisodeMatcher.buildNextFilename(
-                    filename = currentFilename.orEmpty(),
-                    currentSeason = _uiState.value.currentSeason,
-                    currentEpisode = _uiState.value.currentEpisode ?: 0,
-                    nextSeason = nextVideo.season,
-                    nextEpisode = nextVideo.episode ?: 0
-                ) ?: currentFilename?.takeIf { it.isNotBlank() }
-                    ?: return null
-                val orderedStreams = StreamAutoPlaySelector.orderAddonStreams(data, installedAddonOrder, preferredServerNames)
-                return orderedStreams.flatMap { it.streams }.firstOrNull { stream ->
-                    !stream.isExternal() &&
-                        com.nuvio.tv.core.player.FilenameEpisodeMatcher.matches(
-                            stream.behaviorHints?.filename, nextFilename
-                        )
+                com.nuvio.tv.core.diagnostics.RemoteDebugConsole.record(
+                    "BINGE_RELEASE_RESULT",
+                    "matched=${selected != null} provider=${selected?.addonName?.take(70) ?: "-"} " +
+                        (selected?.let { StreamAutoPlayContinuityPolicy.describe(it) } ?: "languages=none")
+                )
+                if (selected == null) {
+                    com.nuvio.tv.core.diagnostics.RemoteDebugConsole.record(
+                        "BINGE_FALLBACK",
+                        "reason=no_safe_binge_candidate action=continue_search"
+                    )
                 }
+                return selected
             }
 
             fun recordSelection(candidate: Stream) {
@@ -2204,7 +2200,10 @@ internal fun PlayerRuntimeController.playNextEpisode(userInitiated: Boolean = fa
                             if (!autoSelectTriggered) {
                                 val candidate = when {
                                     timeoutElapsed -> trySelectStream(result.data)
-                                    playerSettings.streamAutoPlayPreferBingeGroupForNextEpisode ->
+                                    // If a provider was explicitly chosen, do not let a faster
+                                    // non-preferred addon win before the normal search settles.
+                                    storedPreferredProvider == null &&
+                                        playerSettings.streamAutoPlayPreferBingeGroupForNextEpisode ->
                                         tryBingeGroupOnly(result.data)
                                     else -> null
                                 }
@@ -2229,18 +2228,11 @@ internal fun PlayerRuntimeController.playNextEpisode(userInitiated: Boolean = fa
                 withTimeoutOrNull(timeoutMs) { searchSettled.await() }
                 timeoutElapsed = true
                 if (!autoSelectTriggered) {
-                    // Filename match before full select — same release, any binge group.
-                    lastSuccessData?.let { tryFilenameOnly(it)?.let { s -> recordSelection(s) } }
-                }
-                if (!autoSelectTriggered) {
                     val data = lastSuccessData
                     if (data != null) {
                         trySelectStream(data)?.let { recordSelection(it) }
                     } else {
                         withTimeoutOrNull(timeoutMs) { searchSettled.await() }
-                        if (!autoSelectTriggered) {
-                            lastSuccessData?.let { tryFilenameOnly(it)?.let { s -> recordSelection(s) } }
-                        }
                         if (!autoSelectTriggered) {
                             lastSuccessData?.let { trySelectStream(it)?.let { s -> recordSelection(s) } }
                         }
@@ -2251,17 +2243,11 @@ internal fun PlayerRuntimeController.playNextEpisode(userInitiated: Boolean = fa
                 timeoutElapsed = true
                 withTimeoutOrNull(NEXT_EPISODE_HARD_TIMEOUT_MS) { searchSettled.await() }
                 if (!autoSelectTriggered) {
-                    lastSuccessData?.let { tryFilenameOnly(it)?.let { s -> recordSelection(s) } }
-                }
-                if (!autoSelectTriggered) {
                     lastSuccessData?.let { data -> trySelectStream(data)?.let { recordSelection(it) } }
                 }
                 innerJob.cancel()
             } else {
                 withTimeoutOrNull(NEXT_EPISODE_HARD_TIMEOUT_MS) { searchSettled.await() }
-                if (!autoSelectTriggered) {
-                    lastSuccessData?.let { tryFilenameOnly(it)?.let { s -> recordSelection(s) } }
-                }
                 if (!autoSelectTriggered) {
                     lastSuccessData?.let { data -> trySelectStream(data)?.let { recordSelection(it) } }
                 }
@@ -2281,7 +2267,8 @@ internal fun PlayerRuntimeController.playNextEpisode(userInitiated: Boolean = fa
                 installedAddonNames = installedAddonOrder.toSet(),
                 preferredBingeGroup = if (playerSettings.streamAutoPlayPreferBingeGroupForNextEpisode) currentStreamBingeGroup else null,
                 initialSource = selectedStream, profileId = profileId, videoId = nextVideo.id,
-                bingeGroupOnly = bingeGroupOnlyManualMode
+                bingeGroupOnly = bingeGroupOnlyManualMode,
+                continuity = continuity,
             ) else null
             val resolveSource: suspend (Stream) -> Stream? = { candidate ->
                 val resolved = if (candidate.youTubeIdToResolve() != null) resolveYouTubeStream(candidate)

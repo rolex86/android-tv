@@ -30,6 +30,7 @@ class BingeGroupCacheDataStore @Inject constructor(
     private fun prefKey(contentId: String) = stringPreferencesKey("bg_$contentId")
     private fun filenamePrefKey(contentId: String) = stringPreferencesKey("bg_fn_$contentId")
     private fun infoHashPrefKey(contentId: String) = stringPreferencesKey("bg_ih_$contentId")
+    private fun preferredProviderPrefKey(contentId: String) = stringPreferencesKey("bg_provider_$contentId")
 
     suspend fun save(contentId: String, bingeGroup: String) {
         store().edit { prefs ->
@@ -70,6 +71,21 @@ class BingeGroupCacheDataStore @Inject constructor(
 
     suspend fun getInfoHash(contentId: String): String? {
         return store().data.first()[infoHashPrefKey(contentId)]
+    }
+
+    suspend fun savePreferredProvider(contentId: String, provider: String?) {
+        store().edit { prefs ->
+            val value = provider?.trim()?.takeIf { it.isNotBlank() }
+            if (value == null) {
+                prefs.remove(preferredProviderPrefKey(contentId))
+            } else {
+                prefs[preferredProviderPrefKey(contentId)] = value
+            }
+        }
+    }
+
+    suspend fun getPreferredProvider(contentId: String): String? {
+        return store().data.first()[preferredProviderPrefKey(contentId)]
     }
 
     suspend fun remove(contentId: String) {

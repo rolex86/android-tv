@@ -1,5 +1,6 @@
 package com.nuvio.tv.core.player.recovery
 
+import com.nuvio.tv.core.player.StreamAutoPlayContinuity
 import com.nuvio.tv.core.player.StreamAutoPlaySelector
 import com.nuvio.tv.data.local.PlayerSettings
 import com.nuvio.tv.data.local.StreamAutoPlayMode
@@ -24,7 +25,8 @@ data class AutoSourceRecoveryPlan(
     val profileId: Int,
     val videoId: String?,
     val attempted: Set<String> = emptySet(),
-    val startupState: StartupSourceRecovery.State? = null
+    val startupState: StartupSourceRecovery.State? = null,
+    val continuity: StreamAutoPlayContinuity? = null,
 ) {
     suspend fun next(attempted: Set<String>): Stream? = withContext(Dispatchers.Default) {
         StreamAutoPlaySelector.selectAutoPlayStreamAsync(
@@ -39,7 +41,8 @@ data class AutoSourceRecoveryPlan(
             preferredBingeGroup = preferredBingeGroup,
             preferBingeGroupInSelection = preferredBingeGroup != null,
             bingeGroupOnly = bingeGroupOnly,
-            bingeKeepsFilters = true
+            bingeKeepsFilters = true,
+            continuity = continuity,
         )
     }
 
@@ -47,13 +50,14 @@ data class AutoSourceRecoveryPlan(
         fun create(
             streams: List<Stream>, settings: PlayerSettings, installedAddonNames: Set<String>,
             preferredBingeGroup: String?, initialSource: Stream?, profileId: Int, videoId: String?,
-            bingeGroupOnly: Boolean = settings.streamAutoPlayMode == StreamAutoPlayMode.MANUAL
+            bingeGroupOnly: Boolean = settings.streamAutoPlayMode == StreamAutoPlayMode.MANUAL,
+            continuity: StreamAutoPlayContinuity? = null,
         ) = AutoSourceRecoveryPlan(
             streams.toList(), settings.streamAutoPlayMode, settings.streamAutoPlayRegex,
             settings.streamAutoPlayRankedRegex.toList(), settings.streamAutoPlaySource,
             installedAddonNames.toSet(), settings.streamAutoPlaySelectedAddons.toSet(),
             settings.streamAutoPlaySelectedPlugins.toSet(), preferredBingeGroup, bingeGroupOnly,
-            initialSource, profileId, videoId
+            initialSource, profileId, videoId, continuity = continuity
         )
     }
 }

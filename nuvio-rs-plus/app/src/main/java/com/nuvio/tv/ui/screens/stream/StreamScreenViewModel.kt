@@ -1703,6 +1703,9 @@ class StreamScreenViewModel @Inject constructor(
         val ih = stream.infoHash
         viewModelScope.launch {
             bingeGroupCacheDataStore.replace(cid, bg, fn, ih)
+            // This path is an explicit stream-card choice, so remember the provider separately
+            // from binge continuity. Automatic fallback never writes this preference.
+            bingeGroupCacheDataStore.savePreferredProvider(cid, stream.addonName)
         }
     }
 

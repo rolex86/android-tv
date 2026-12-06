@@ -1,5 +1,6 @@
 package com.nuvio.tv.core.player.recovery
 
+import com.nuvio.tv.core.player.StreamAutoPlayContinuity
 import com.nuvio.tv.data.local.StreamAutoPlayMode
 import com.nuvio.tv.data.local.StreamAutoPlaySource
 import com.nuvio.tv.domain.model.Stream
@@ -82,6 +83,32 @@ class AutoSourceRecoveryPlanTest {
     @Test fun `binge only never tries unrelated sources`() = runBlocking {
         val group = stream("group").copy(behaviorHints = StreamBehaviorHints(null, "group", null, null))
         assertEquals(listOf(group), order(plan(listOf(stream("ordinary"), group), binge = "group", bingeOnly = true)))
+    }
+
+    @Test fun `recovery preserves preferred provider before quality ranking`() = runBlocking {
+        val preferred = stream("1080p CZ", "A").copy(
+            behaviorHints = StreamBehaviorHints(null, "group", null, null, filename = "Series.S01E02.CZ.1080p.mkv")
+        )
+        val higherQuality = stream("2160p CZ", "B").copy(
+            behaviorHints = StreamBehaviorHints(null, "other", null, null, filename = "Series.Other.S01E02.CZ.2160p.mkv")
+        )
+        val continuity = StreamAutoPlayContinuity(
+            preferredProvider = "A",
+            preferredLanguages = listOf("cs"),
+            preferredBingeGroup = "group",
+            currentFilename = "Series.S01E01.CZ.1080p.mkv",
+            currentSeason = 1,
+            currentEpisode = 1,
+            nextSeason = 1,
+            nextEpisode = 2,
+        )
+        val recovery = plan(
+            listOf(higherQuality, preferred),
+            mode = StreamAutoPlayMode.REGEX_MATCH,
+            ranked = listOf("2160p", "1080p"),
+            binge = "group",
+        ).copy(continuity = continuity)
+        assertEquals(preferred, recovery.next(emptySet()))
     }
 
     @Test fun `invalid ranked configuration stops rather than trying unmatched fallback`() = runBlocking {

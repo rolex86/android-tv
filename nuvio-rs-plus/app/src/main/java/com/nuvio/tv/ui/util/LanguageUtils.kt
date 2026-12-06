@@ -69,6 +69,7 @@ internal val LANGUAGE_OVERRIDES = mapOf(
     "may" to "ms",
     "ces" to "cs",
     "cze" to "cs",
+    "cz" to "cs",
     "hun" to "hu",
     "ron" to "ro",
     "rum" to "ro",

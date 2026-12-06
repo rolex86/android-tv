@@ -70,7 +70,8 @@ object StreamAutoPlaySelector {
         preferBingeGroupInSelection: Boolean = false,
         bingeGroupOnly: Boolean = false,
         rankedRegexPatterns: List<String> = emptyList(),
-        bingeKeepsFilters: Boolean = false // Nuvio RS: source recovery retries stay inside the user's filters
+        bingeKeepsFilters: Boolean = false, // Nuvio RS: source recovery retries stay inside the user's filters
+        continuity: StreamAutoPlayContinuity? = null,
     ): Stream? {
         val selected = com.nuvio.tv.core.streams.ranking.RankedRegexWork.run(
             enabled = mode == StreamAutoPlayMode.REGEX_MATCH && rankedRegexPatterns.isNotEmpty() && !bingeGroupOnly
@@ -88,13 +89,17 @@ object StreamAutoPlaySelector {
                 bingeGroupOnly = bingeGroupOnly,
                 rankedRegexPatterns = rankedRegexPatterns,
                 rankedRegexCheckCancelled = checkpoint,
-                bingeKeepsFilters = bingeKeepsFilters
+                bingeKeepsFilters = bingeKeepsFilters,
+                continuity = continuity,
             )
         }
         com.nuvio.tv.core.diagnostics.RemoteDebugConsole.record(
             "AUTO_SOURCE",
             "mode=$mode candidates=${streams.size} selectedIndex=${selected?.let { streams.indexOf(it) } ?: -1} " +
-                "addon=${selected?.addonName?.take(70) ?: "none"} bingePreferred=${preferBingeGroupInSelection}"
+                "addon=${selected?.addonName?.take(70) ?: "none"} bingePreferred=${preferBingeGroupInSelection} " +
+                "preferredProvider=${continuity?.preferredProvider?.take(70) ?: "-"} " +
+                "requestedLanguages=${continuity?.preferredLanguages?.joinToString(",")?.take(90) ?: "-"} " +
+                (selected?.let { StreamAutoPlayContinuityPolicy.describe(it) } ?: "languages=none")
         )
         com.nuvio.tv.core.diagnostics.RemoteStreamDiagnostics.candidates(streams, mode.toString(), selected)
         return selected
@@ -113,7 +118,8 @@ object StreamAutoPlaySelector {
         bingeGroupOnly: Boolean = false,
         rankedRegexPatterns: List<String> = emptyList(),
         rankedRegexCheckCancelled: () -> Unit = {},
-        bingeKeepsFilters: Boolean = false // Nuvio RS: source recovery retries stay inside the user's filters
+        bingeKeepsFilters: Boolean = false, // Nuvio RS: source recovery retries stay inside the user's filters
+        continuity: StreamAutoPlayContinuity? = null,
     ): Stream? {
         if (mode == StreamAutoPlayMode.MANUAL || streams.isEmpty()) return null
 
@@ -140,13 +146,20 @@ object StreamAutoPlaySelector {
         }
         if (candidateStreams.isEmpty()) return null
 
-        // Binge group matching takes priority over mode and source filters — even in MANUAL mode,
-        // a persisted binge group should auto-play without showing the picker.
-        // Search ALL streams, not just candidateStreams, since binge group reuse should
-        // not be limited by autoplay source/addon selection filters.
         val targetBingeGroup = preferredBingeGroup?.trim().orEmpty()
+        val continuityInput = if (bingeGroupOnly && targetBingeGroup.isNotEmpty()) {
+            candidateStreams.filter { it.behaviorHints?.bingeGroup == targetBingeGroup }
+        } else {
+            candidateStreams
+        }
+        val continuityCandidates = continuity?.let {
+            StreamAutoPlayContinuityPolicy.bestCandidates(continuityInput, it)
+        } ?: continuityInput
+        if (continuityCandidates.isEmpty()) return null
+
+        // Binge reuse remains inside strict source/addon/plugin filters and episode continuity.
         if (preferBingeGroupInSelection && targetBingeGroup.isNotEmpty()) {
-            val bingeGroupMatch = candidateStreams.firstOrNull { stream ->
+            val bingeGroupMatch = continuityCandidates.firstOrNull { stream ->
                 !stream.isExternal() &&
                     stream.behaviorHints?.bingeGroup == targetBingeGroup &&
                     isPlayable(stream)
@@ -164,11 +177,11 @@ object StreamAutoPlaySelector {
 
         return when (mode) {
             StreamAutoPlayMode.MANUAL -> null
-            StreamAutoPlayMode.FIRST_STREAM -> candidateStreams.firstOrNull { isPlayable(it) }
+            StreamAutoPlayMode.FIRST_STREAM -> continuityCandidates.firstOrNull { isPlayable(it) }
             StreamAutoPlayMode.REGEX_MATCH -> {
                 if (rankedRegexPatterns.isNotEmpty()) {
                     return StreamRegexRanking.rank(
-                        candidateStreams.filter { isPlayable(it) }, rankedRegexPatterns, rankedRegexCheckCancelled
+                        continuityCandidates.filter { isPlayable(it) }, rankedRegexPatterns, rankedRegexCheckCancelled
                     )?.firstOrNull()
                 }
                 val pattern = regexPattern.trim()
@@ -191,7 +204,7 @@ object StreamAutoPlaySelector {
                 } else null
 
                 // 1. Build list of ALL regex‑matching streams
-                val matchingStreams = candidateStreams.filter { stream ->
+                val matchingStreams = continuityCandidates.filter { stream ->
                     if (!isPlayable(stream)) return@filter false
 
                     val searchableText = buildString {
