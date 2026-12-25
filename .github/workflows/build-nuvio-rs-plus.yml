@@ -276,6 +276,7 @@ jobs:
             --tests 'com.nuvio.tv.core.player.StreamAutoPlaySelectorTest' \
             --tests 'com.nuvio.tv.core.player.StreamAutoPlayContinuityTest' \
             --tests 'com.nuvio.tv.core.player.recovery.AutoSourceRecoveryPlanTest' \
+            --tests 'com.nuvio.tv.data.trailer.TrailerChunkCursorTest' \
             --stacktrace --console=plain
 
       - name: Build signed APKs

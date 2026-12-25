@@ -221,6 +221,9 @@ fun TrailerPlayer(
             // A trailer that fails to load or decode never renders a frame, so without this the
             // caller stays in its trailer layout over a transparent player.
             override fun onPlayerError(error: PlaybackException) {
+                com.nuvio.tv.core.diagnostics.RemoteDebugConsole.record(
+                    "TRAILER", "Player error: ${error.errorCodeName}; cause=${error.cause?.javaClass?.simpleName ?: "unknown"}"
+                )
                 if (currentIsPlaying) {
                     currentOnError()
                 }
