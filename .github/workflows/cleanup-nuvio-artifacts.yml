@@ -1,0 +1,86 @@
+name: Cleanup published Nuvio APK artifacts
+
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: Preview or delete redundant APK artifacts
+        type: choice
+        options:
+          - preview
+          - delete
+        default: preview
+        required: true
+
+permissions:
+  actions: write
+  contents: read
+
+concurrency:
+  group: cleanup-published-nuvio-artifacts
+  cancel-in-progress: false
+
+jobs:
+  cleanup:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Verify published releases and clean redundant artifacts
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CLEANUP_MODE: ${{ inputs.mode }}
+        run: |
+          set -euo pipefail
+
+          releases="$(mktemp)"
+          artifacts="$(mktemp)"
+          candidates="$(mktemp)"
+          trap 'rm -f "$releases" "$artifacts" "$candidates"' EXIT
+
+          gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/releases?per_page=100" > "$releases"
+          gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/actions/artifacts?per_page=100" > "$artifacts"
+
+          jq -r --slurpfile releases "$releases" '
+            .[].artifacts[]
+            | select(.expired == false)
+            | . as $artifact
+            | select(any($releases[0][][];
+                .draft == false and .published_at != null
+                and ("nuvio-rs-plus-" + .tag_name) == $artifact.name
+                and (.tag_name as $tag
+                  | any(.assets[]?;
+                    .name == ("NuvioRSPlus-TV-" + $tag + "-any.apk")
+                    and .state == "uploaded" and .size > 0))
+                and (.tag_name as $tag
+                  | any(.assets[]?;
+                    .name == ("NuvioRSPlus-TV-" + $tag + "-arm64.apk")
+                    and .state == "uploaded" and .size > 0))
+              ))
+            | [.id, .size_in_bytes, .name] | @tsv
+          ' "$artifacts" > "$candidates"
+
+          count=0
+          bytes=0
+          deleted=0
+          while IFS=$'\t' read -r id size name; do
+            count=$((count + 1))
+            bytes=$((bytes + size))
+            if [[ "$CLEANUP_MODE" == delete ]]; then
+              gh api --method DELETE "repos/$GITHUB_REPOSITORY/actions/artifacts/$id"
+              deleted=$((deleted + 1))
+              echo "Deleted: $name ($size bytes)"
+            else
+              echo "Would delete: $name ($size bytes)"
+            fi
+          done < "$candidates"
+
+          {
+            echo "## Nuvio artifact cleanup"
+            echo "- Mode: $CLEANUP_MODE"
+            echo "- Matched artifacts: $count"
+            echo "- Deleted artifacts: $deleted"
+            echo "- Matched storage: $bytes bytes"
+            echo "- Published releases and their APK assets are untouched."
+          } >> "$GITHUB_STEP_SUMMARY"
+          cat "$GITHUB_STEP_SUMMARY"
