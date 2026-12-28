@@ -9,8 +9,8 @@ on:
         options:
           - preview
           - delete
-        default: preview
-        required: true
+        default: delete
+        required: false
 
 permissions:
   actions: write
@@ -29,7 +29,7 @@ jobs:
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
-          CLEANUP_MODE: ${{ inputs.mode }}
+          CLEANUP_MODE: ${{ inputs.mode || 'delete' }}
         run: |
           set -euo pipefail
 
