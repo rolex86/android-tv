@@ -85,7 +85,8 @@ internal fun PlayerDebugStatsOverlay(
         // Hold off until playback is running so the first samples are not startup noise, but give up
         // waiting on the mpv engine, which never exposes an ExoPlayer.
         var waited = 0L
-        while (viewModel.exoPlayer?.playbackState != Player.STATE_READY && waited < 30_000L) {
+        while (viewModel.exoPlayer?.playbackState != Player.STATE_READY &&
+            viewModel.controller.mpvView == null && waited < 30_000L) {
             delay(250L)
             waited += 250L
         }
@@ -110,13 +111,37 @@ internal fun PlayerDebugStatsOverlay(
                     videoBitrate = runCatching { it.videoFormat?.bitrate }.getOrNull() ?: -1,
                     audioBitrate = runCatching { it.audioFormat?.bitrate }.getOrNull() ?: -1,
                     durationMs = runCatching { it.duration }.getOrNull() ?: -1L,
-                    droppedFrames = runCatching { it.videoDecoderCounters?.droppedBufferCount }.getOrNull() ?: 0,
+                    droppedFrames = runCatching { it.videoDecoderCounters?.also { counters -> counters.ensureUpdated() }?.droppedBufferCount }.getOrNull() ?: 0,
                     fileSizeBytes = viewModel.getCurrentFileSizeBytes() ?: probedFileSize,
                     nativeMemoryBytes = viewModel.getPlayerNativeMemoryBytes()
                 )
             }
             val formatsRows = viewModel.controller.formatsDebugStats() // Nuvio RS hook: Arc audio path / DV rows
-            stats = withContext(Dispatchers.IO) { sampler.sample(snapshot) } + formatsRows
+            val videoRows = buildList {
+                val refresh = runCatching {
+                    (context.getSystemService(Context.WINDOW_SERVICE) as? android.view.WindowManager)
+                        ?.defaultDisplay?.refreshRate
+                }.getOrNull()
+                if (refresh != null && refresh > 0) {
+                    add(DebugStat("display", String.format(Locale.US, "%.2f Hz", refresh)))
+                }
+                if (player != null) {
+                    add(DebugStat("decoder", viewModel.controller.formatsVideoDecoderName.takeIf { viewModel.controller.plusVideoDecoderOwner === player } ?: "unknown"))
+                    val output = viewModel.controller.exoPlayerView?.videoSurfaceView
+                    add(DebugStat("output", if (output is android.opengl.GLSurfaceView) "GL" else if (output != null) "native surface" else "unknown"))
+                    val format = player.videoFormat
+                    val fps = format?.frameRate
+                    if (fps != null && fps > 0) add(DebugStat("video fps", String.format(Locale.US, "%.2f", fps)))
+                    val bitDepth = plusAv1BitDepth(format?.colorInfo?.lumaBitdepth, format?.codecs)
+                    if (format?.sampleMimeType == androidx.media3.common.MimeTypes.VIDEO_AV1) {
+                        add(DebugStat("AV1 depth", bitDepth?.let { "$it bit" } ?: "unknown"))
+                        add(DebugStat("transfer", format.colorInfo?.colorTransfer?.toString() ?: "unknown"))
+                    }
+                } else {
+                    addAll(viewModel.controller.mpvView?.readPlusVideoDebugStats().orEmpty())
+                }
+            }
+            stats = videoRows + withContext(Dispatchers.IO) { sampler.sample(snapshot) } + formatsRows
             delay(1000L)
         }
     }
@@ -333,7 +358,7 @@ private class DebugStatsSampler(context: Context) {
     }
 
     private fun droppedStat(snapshot: PlayerSnapshot?): DebugStat {
-        val dropped = snapshot?.droppedFrames ?: 0
+        val dropped = snapshot?.droppedFrames ?: return DebugStat("dropped", UNAVAILABLE)
         return DebugStat("dropped", "$dropped frames", warn = dropped > 0)
     }
 

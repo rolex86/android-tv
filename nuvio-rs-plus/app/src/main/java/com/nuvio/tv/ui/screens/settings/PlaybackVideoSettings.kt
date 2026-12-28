@@ -51,7 +51,8 @@ internal fun PlaybackVideoSection(
     settings: PlayerSettings,
     transparentLetterbox: Boolean,
     onUpdate: PlaybackSettingsUpdate,
-    onOpenDialog: (PlaybackDialog) -> Unit
+    onOpenDialog: (PlaybackDialog) -> Unit,
+    plusAv1GlOutput: Boolean = false
 ) {
     val enabled = settings.playerPreference != PlayerPreference.EXTERNAL
     val displayCapabilities = rememberDisplayCapabilities()
@@ -99,6 +100,13 @@ internal fun PlaybackVideoSection(
     )
 
     if (settings.usesExoPlayerEngine) {
+        SettingsToggleRow(
+            title = stringResource(R.string.plus_av1_gl_output_title),
+            subtitle = stringResource(R.string.plus_av1_gl_output_subtitle),
+            checked = plusAv1GlOutput,
+            onToggle = { onUpdate { setPlusAv1GlOutput(!plusAv1GlOutput) } },
+            enabled = enabled
+        )
         val dv81Conversion = settings.dv7HandlingMode == Dv7HandlingMode.DV81_LIBDOVI
         SettingsSectionLabel(text = stringResource(R.string.playback_dv_hdr_label))
         SettingsActionRow(

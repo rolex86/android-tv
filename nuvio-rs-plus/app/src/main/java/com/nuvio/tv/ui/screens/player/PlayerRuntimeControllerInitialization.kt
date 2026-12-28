@@ -1076,6 +1076,7 @@ internal fun PlayerRuntimeController.initializePlayer(
                 return@launch
             }
 
+            plusVideoDecoderOwner = null
             _exoPlayer = if (useLibass) {
                 // Set libass render scale before building the player - this controls
                 // the rasterization resolution of the atlas pipeline.
@@ -1843,6 +1844,7 @@ internal fun PlayerRuntimeController.initializePlayer(
                     ) {
                         currentDiagnostics = currentDiagnostics.copy(dv81DecoderName = decoderName)
                         formatsVideoDecoderName = decoderName // Nuvio RS hook: Arc formats (tunnel frame reporters)
+                        if (_exoPlayer === this@apply) plusVideoDecoderOwner = this@apply
                         playbackAnalyticsDiagnostics.onVideoDecoderInitialized(
                             eventTime = eventTime,
                             decoderName = decoderName,

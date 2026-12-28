@@ -80,6 +80,7 @@ import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.rounded.Groups
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.key
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -1258,22 +1259,26 @@ fun PlayerScreen(
                     )
                 } else {
                     viewModel.exoPlayer?.let { player ->
-                        ExoPlayerSurface(
-                            player = player,
-                            controller = viewModel.controller,
-                            isPlaying = uiState.isPlaying,
-                            isBuffering = uiState.isBuffering,
-                            aspectMode = uiState.aspectMode,
-                            tunnelingEnabled = uiState.tunnelingEnabled,
-                            tunneledSurfaceFill = uiState.tunneledSurfaceFill,
-                            useLibass = uiState.useLibass,
-                            libassRenderMode = uiState.libassRenderMode,
-                            subtitleStyle = uiState.effectiveSubtitleStyle,
-                            subtitleLiftPx = subtitleLiftPx,
-                            onBindSubtitleView = viewModel::bindExoSubtitleView,
-                            onSubtitleTextMetricsChanged = { subtitleTextMetrics = it },
-                            modifier = Modifier.fillMaxSize()
-                        )
+                        val useAv1Gl = rememberPlusAv1GlOutput(player, viewModel.controller, uiState.tunnelingEnabled)
+                        key(useAv1Gl) {
+                            ExoPlayerSurface(
+                                useAv1Gl = useAv1Gl,
+                                player = player,
+                                controller = viewModel.controller,
+                                isPlaying = uiState.isPlaying,
+                                isBuffering = uiState.isBuffering,
+                                aspectMode = uiState.aspectMode,
+                                tunnelingEnabled = uiState.tunnelingEnabled,
+                                tunneledSurfaceFill = uiState.tunneledSurfaceFill,
+                                useLibass = uiState.useLibass,
+                                libassRenderMode = uiState.libassRenderMode,
+                                subtitleStyle = uiState.effectiveSubtitleStyle,
+                                subtitleLiftPx = subtitleLiftPx,
+                                onBindSubtitleView = viewModel::bindExoSubtitleView,
+                                onSubtitleTextMetricsChanged = { subtitleTextMetrics = it },
+                                modifier = Modifier.fillMaxSize()
+                            )
+                        }
                     }
                 }
 
@@ -2286,6 +2291,7 @@ private fun MpvPlayerSurface(
 
 @Composable
 private fun ExoPlayerSurface(
+    useAv1Gl: Boolean,
     player: ExoPlayer,
     controller: PlayerRuntimeController,
     isPlaying: Boolean,
@@ -2310,7 +2316,16 @@ private fun ExoPlayerSurface(
     val latestSubtitleLiftPx by rememberUpdatedState(subtitleLiftPx)
     val latestMetricsCallback by rememberUpdatedState(onSubtitleTextMetricsChanged)
     val playerView = remember(context, player) {
-        PlayerView(context).apply {
+        val surfacePlayerView = if (useAv1Gl) {
+            runCatching {
+                android.view.LayoutInflater.from(context)
+                    .inflate(R.layout.plus_av1_gl_player_view, null, false) as PlayerView
+            }.onFailure { Log.w("NRSP_AV1", "GL output unavailable; using native surface", it) }
+                .getOrElse { PlayerView(context) }
+        } else {
+            PlayerView(context)
+        }
+        surfacePlayerView.apply {
             useController = false
             isFocusable = false
             isFocusableInTouchMode = false
@@ -2335,6 +2350,26 @@ private fun ExoPlayerSurface(
             latestBindSubtitleView(it.subtitleView)
         }
     )
+
+    val surfaceLifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(playerView, surfaceLifecycleOwner) {
+        if (playerView.videoSurfaceView is android.opengl.GLSurfaceView) {
+            val observer = LifecycleEventObserver { _, event ->
+                when (event) {
+                    Lifecycle.Event.ON_START -> playerView.onResume()
+                    Lifecycle.Event.ON_STOP -> playerView.onPause()
+                    else -> Unit
+                }
+            }
+            surfaceLifecycleOwner.lifecycle.addObserver(observer)
+            onDispose {
+                surfaceLifecycleOwner.lifecycle.removeObserver(observer)
+                playerView.onPause()
+            }
+        } else {
+            onDispose { }
+        }
+    }
 
     DisposableEffect(playerView, player) {
         if (playerView.player !== player) {

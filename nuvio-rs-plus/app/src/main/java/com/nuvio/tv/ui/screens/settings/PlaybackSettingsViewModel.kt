@@ -59,6 +59,7 @@ class PlaybackSettingsViewModel @Inject constructor(
 
     val playerSettings: Flow<PlayerSettings> = playerSettingsDataStore.playerSettings
     val transparentLetterbox: Flow<Boolean> = deviceLocalPlayerPreferences.transparentLetterbox
+    val plusAv1GlOutput: Flow<Boolean> = deviceLocalPlayerPreferences.plusAv1GlOutput
     val trailerSettings: Flow<TrailerSettings> = trailerSettingsDataStore.settings
     val torrentSettingsFlow: Flow<TorrentSettingsData> = torrentSettings.settings
     val torrentCacheState: StateFlow<TorrentCacheState> = torrentService.cacheState
@@ -206,6 +207,10 @@ class PlaybackSettingsViewModel @Inject constructor(
 
     suspend fun setOsdClockEnabled(enabled: Boolean) {
         playerSettingsDataStore.setOsdClockEnabled(enabled)
+    }
+
+    suspend fun setPlusAv1GlOutput(enabled: Boolean) {
+        deviceLocalPlayerPreferences.setPlusAv1GlOutput(enabled)
     }
 
     suspend fun setTransparentLetterbox(enabled: Boolean) {

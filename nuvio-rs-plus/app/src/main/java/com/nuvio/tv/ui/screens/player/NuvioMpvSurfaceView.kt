@@ -496,6 +496,20 @@ class NuvioMpvSurfaceView @JvmOverloads constructor(
         }
     }
 
+    internal fun readPlusVideoDebugStats(): List<DebugStat> {
+        if (!initialized) return emptyList()
+        fun prop(name: String): String? =
+            runCatching { mpv.getPropertyString(name) }.getOrNull()?.takeIf { it.isNotBlank() }
+        return buildList {
+            prop("video-codec")?.let { add(DebugStat("codec", it)) }
+            prop("hwdec-current")?.let { add(DebugStat("hwdec", it)) }
+            prop("vo")?.let { add(DebugStat("output", it)) }
+            prop("container-fps")?.let { add(DebugStat("video fps", it)) }
+            prop("decoder-frame-drop-count")?.let { add(DebugStat("dec drop", it)) }
+            prop("frame-drop-count")?.let { add(DebugStat("vo drop", it)) }
+        }
+    }
+
     /** True for PQ/HLG video, false for any other transfer, null until mpv knows the video params. */
     fun readVideoIsHdr(): Boolean? {
         if (!initialized) return null

@@ -3454,4 +3454,6 @@
     <string name="player_tooltip_report">Report a playback issue.</string>
     <string name="player_tooltip_play">Resume playback</string>
     <string name="player_tooltip_pause">Pause playback</string>
+    <string name="plus_av1_gl_output_title">AV1 GPU output (experimental)</string>
+    <string name="plus_av1_gl_output_subtitle">Use OpenGL only for confirmed 8-bit SDR dav1d AV1 up to 1080p. Other video and audio paths stay unchanged. Reopen playback after changing this setting.</string>
 </resources>

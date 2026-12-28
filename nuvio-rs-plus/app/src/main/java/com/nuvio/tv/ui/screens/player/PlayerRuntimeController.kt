@@ -448,6 +448,8 @@ class PlayerRuntimeController(
     internal var tunnelAvSyncWatchdogJob: Job? = null
     internal var lastOutputChangeForTunnelMs: Long = 0L
     internal var formatsVideoDecoderName: String? = null
+    // Associate the experimental GL eligibility with the actual ExoPlayer instance.
+    internal var plusVideoDecoderOwner: androidx.media3.exoplayer.ExoPlayer? = null
     internal var currentAudioPathDescription: String? = null
     internal var isAudioOutputBypassing: Boolean = false
     internal var losslessAudioDefaultAppliedForStream: Boolean = false

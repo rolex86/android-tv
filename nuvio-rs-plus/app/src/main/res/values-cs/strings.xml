@@ -2852,4 +2852,6 @@
     <string name="player_tooltip_report">Nahlásit problém s přehráváním</string>
     <string name="player_tooltip_play">Pokračovat v přehrávání</string>
     <string name="player_tooltip_pause">Pozastavit přehrávání</string>
+    <string name="plus_av1_gl_output_title">AV1 – GPU vykreslování (experimentální)</string>
+    <string name="plus_av1_gl_output_subtitle">OpenGL pouze pro potvrzené 8bitové SDR AV1 do 1080p s dekodérem dav1d. Ostatní video a zvuk se nemění. Po změně znovu otevřete video.</string>
 </resources>

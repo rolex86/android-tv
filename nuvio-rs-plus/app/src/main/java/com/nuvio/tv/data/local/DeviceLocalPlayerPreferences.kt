@@ -43,6 +43,7 @@ class DeviceLocalPlayerPreferences @Inject constructor(
     private val tunneledSurfaceFillKey = booleanPreferencesKey("tunneled_surface_fill")
     private val playerStatsHudButtonEnabledKey = booleanPreferencesKey("player_stats_hud_enabled")
     private val playerStatsHudActiveKey = booleanPreferencesKey("player_stats_hud_active")
+    private val plusAv1GlOutputKey = booleanPreferencesKey("plus_av1_gl_output")
 
     val aspectMode: Flow<AspectMode> = store.data.map { prefs ->
         prefs[aspectModeKey]?.let {
@@ -74,6 +75,14 @@ class DeviceLocalPlayerPreferences @Inject constructor(
         store.edit { prefs ->
             prefs[tunneledSurfaceFillKey] = fill
         }
+    }
+
+    val plusAv1GlOutput: Flow<Boolean> = store.data.map { prefs ->
+        prefs[plusAv1GlOutputKey] ?: false
+    }
+
+    suspend fun setPlusAv1GlOutput(enabled: Boolean) {
+        store.edit { prefs -> prefs[plusAv1GlOutputKey] = enabled }
     }
 
     val playerStatsHudButtonEnabled: Flow<Boolean> = store.data.map { prefs ->

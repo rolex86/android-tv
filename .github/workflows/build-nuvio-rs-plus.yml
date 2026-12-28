@@ -10,7 +10,6 @@ on:
 
 permissions:
   contents: write
-  actions: write
 
 concurrency:
   group: nuvio-rs-plus-release
@@ -278,6 +277,7 @@ jobs:
             --tests 'com.nuvio.tv.core.player.StreamAutoPlayContinuityTest' \
             --tests 'com.nuvio.tv.core.player.recovery.AutoSourceRecoveryPlanTest' \
             --tests 'com.nuvio.tv.data.trailer.TrailerChunkCursorTest' \
+            --tests 'com.nuvio.tv.ui.screens.player.PlusAv1GlOutputPolicyTest' \
             --stacktrace --console=plain
 
       - name: Build signed APKs
@@ -327,15 +327,6 @@ jobs:
           "$APKSIGNER" verify --print-certs "$ARM64"
           ls -lh ../release-apks
 
-      - name: Upload APK artifact
-        id: apk_artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: nuvio-rs-plus-${{ steps.version.outputs.tag }}
-          path: release-apks/*.apk
-          retention-days: 1
-          if-no-files-found: error
-
       - name: Publish GitHub release
         shell: bash
         env:
@@ -370,20 +361,17 @@ jobs:
             --notes-file ../release-notes.md \
             --prerelease
 
-      - name: Remove redundant APK artifact after successful release
+      - name: Verify published APKs
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ steps.version.outputs.tag }}
-          ARTIFACT_ID: ${{ steps.apk_artifact.outputs.artifact-id }}
         run: |
           set -euo pipefail
-          [[ "$ARTIFACT_ID" =~ ^[0-9]+$ ]]
           gh api "repos/$GITHUB_REPOSITORY/releases/tags/$TAG" |
             jq -e --arg tag "$TAG" '
               .draft == false and .published_at != null
               and any(.assets[]?; .name == ("NuvioRSPlus-TV-" + $tag + "-any.apk") and .state == "uploaded" and .size > 0)
               and any(.assets[]?; .name == ("NuvioRSPlus-TV-" + $tag + "-arm64.apk") and .state == "uploaded" and .size > 0)
             ' > /dev/null
-          gh api --method DELETE "repos/$GITHUB_REPOSITORY/actions/artifacts/$ARTIFACT_ID"
-          echo "Deleted redundant build artifact $ARTIFACT_ID; published APKs retained."
+          echo "Published APKs verified; no temporary Actions artifact created."
