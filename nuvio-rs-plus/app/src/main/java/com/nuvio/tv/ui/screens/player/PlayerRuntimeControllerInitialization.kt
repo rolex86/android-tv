@@ -1035,7 +1035,8 @@ internal fun PlayerRuntimeController.initializePlayer(
                         ),
                         stripDvRpu = stripDvRpuEnabled,
                         stripHdr10PlusSei = stripHdr10PlusSei,
-                        injectHdr10Sei = formatSettings().injectHdr10MetadataOnStrip // Nuvio RS: Arc HDR10 metadata on strip
+                        injectHdr10Sei = formatSettings().injectHdr10MetadataOnStrip, // Nuvio RS: Arc HDR10 metadata on strip
+                        plusAv1BitDepthProbe = deviceLocalPlayerPreferences.plusAv1GlOutput.first()
                     ).let { autoSyncExtractorsFactory(it, url, headers) } // AutoSync hook
 
             setLoadingStatus(

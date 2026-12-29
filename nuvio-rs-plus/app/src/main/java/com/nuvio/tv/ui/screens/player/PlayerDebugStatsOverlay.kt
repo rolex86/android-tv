@@ -132,8 +132,8 @@ internal fun PlayerDebugStatsOverlay(
                     val format = player.videoFormat
                     val fps = format?.frameRate
                     if (fps != null && fps > 0) add(DebugStat("video fps", String.format(Locale.US, "%.2f", fps)))
-                    val bitDepth = plusAv1BitDepth(format?.colorInfo?.lumaBitdepth, format?.codecs)
                     if (format?.sampleMimeType == androidx.media3.common.MimeTypes.VIDEO_AV1) {
+                        val bitDepth = plusAv1BitDepth(format.colorInfo?.lumaBitdepth, format.codecs, format.initializationData)
                         add(DebugStat("AV1 depth", bitDepth?.let { "$it bit" } ?: "unknown"))
                         add(DebugStat("transfer", format.colorInfo?.colorTransfer?.toString() ?: "unknown"))
                     }

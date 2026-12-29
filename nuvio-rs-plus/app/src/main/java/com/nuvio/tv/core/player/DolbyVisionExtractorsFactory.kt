@@ -49,7 +49,8 @@ internal class DolbyVisionExtractorsFactory(
     private val config: DolbyVisionConversionConfig,
     private val stripDvRpu: Boolean = false,
     private val stripHdr10PlusSei: Boolean = false,
-    private val injectHdr10Sei: Boolean = false
+    private val injectHdr10Sei: Boolean = false,
+    private val plusAv1BitDepthProbe: Boolean = false
 ) : ExtractorsFactory {
 
     override fun createExtractors(): Array<Extractor> =
@@ -82,6 +83,7 @@ internal class DolbyVisionExtractorsFactory(
                     injectHdr10Sei = injectHdr10Sei,
                 )
             )
+            mkv.setPlusAv1BitDepthProbeEnabled(plusAv1BitDepthProbe)
             // On the MKV strip path the base layer is HDR10 but its Format
             // carries no colorInfo; wrap so the video Format is tagged HDR10 and
             // the display switches to HDR mode. Convert path is untouched (it

@@ -2,9 +2,12 @@ package com.nuvio.tv.ui.screens.player
 
 import androidx.media3.common.C
 import androidx.media3.common.MimeTypes
+import com.nuvio.tv.core.player.dvmkv.Av1BitDepthProbe
 
-internal fun plusAv1BitDepth(lumaBitDepth: Int?, codecs: String?): Int? {
+internal fun plusAv1BitDepth(lumaBitDepth: Int?, codecs: String?, initializationData: List<ByteArray> = emptyList()): Int? {
     if (lumaBitDepth != null && lumaBitDepth > 0) return lumaBitDepth
+    val headerDepth = Av1BitDepthProbe.fromInitializationData(initializationData)
+    if (headerDepth > 0) return headerDepth
     val token = codecs?.split(',')?.map { it.trim() }?.firstOrNull { it.startsWith("av01.", ignoreCase = true) }
     return token?.split('.')?.getOrNull(3)?.toIntOrNull()?.takeIf { it == 8 || it == 10 || it == 12 }
 }

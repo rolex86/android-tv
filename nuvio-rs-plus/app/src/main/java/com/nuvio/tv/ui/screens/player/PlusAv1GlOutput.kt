@@ -55,6 +55,6 @@ internal fun rememberPlusAv1GlOutput(
     return shouldUsePlusAv1GlOutput(
         enabled, tunneling, activeDecoder, format?.sampleMimeType,
         format?.width ?: -1, format?.height ?: -1, color?.colorTransfer,
-        plusAv1BitDepth(color?.lumaBitdepth, format?.codecs), color?.hdrStaticInfo != null
+        plusAv1BitDepth(color?.lumaBitdepth, format?.codecs, format?.initializationData.orEmpty()), color?.hdrStaticInfo != null
     )
 }

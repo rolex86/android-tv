@@ -2115,6 +2115,11 @@ public class MatroskaExtractor implements Extractor {
       }
     }
 
+    if (plusAv1BitDepthProbeEnabled && CODEC_ID_AV1.equals(track.codecId)
+        && !sampleEncodingHandled && sampleBytesRead == 0) {
+      maybeRefineAv1BitDepth(input, track, size);
+    }
+
     boolean deferSupplementalMainSampleSizePrefix = false;
     if (CODEC_ID_SUBRIP.equals(track.codecId)) {
       writeSubtitleSampleData(input, SUBRIP_PREFIX, size);
@@ -2386,6 +2391,50 @@ public class MatroskaExtractor implements Extractor {
     }
 
     return finishWriteSampleData();
+  }
+
+  // Opt-in, video-only refinement. All unrelated formats keep the existing read path.
+  private boolean plusAv1BitDepthProbeEnabled;
+
+  public void setPlusAv1BitDepthProbeEnabled(boolean enabled) {
+    plusAv1BitDepthProbeEnabled = enabled;
+  }
+
+  @RequiresNonNull("#2.output")
+  private void maybeRefineAv1BitDepth(ExtractorInput input, Track track, int size) {
+    Format format = track.format;
+    if (track.plusAv1SamplesToCheck <= 0 || format == null || format.colorInfo == null
+        || format.width <= 0 || format.width > 1920 || format.height <= 0 || format.height > 1080
+        || format.colorInfo.colorTransfer != C.COLOR_TRANSFER_SDR
+        || format.colorInfo.hdrStaticInfo != null || format.colorInfo.lumaBitdepth > 0
+        || track.hasContentEncryption || track.sampleStrippedBytes != null || size <= 0) return;
+
+    int depth = Av1BitDepthProbe.fromCodecPrivate(track.codecPrivate);
+    if (depth == 0) {
+      track.plusAv1SamplesToCheck--;
+      int length = Math.min(size, Av1BitDepthProbe.MAX_SAMPLE_PREFIX);
+      byte[] prefix = new byte[length];
+      try {
+        boolean available = zlibSampleSource != null
+            ? peekSampleBytesFromBuffer(zlibSampleSource, prefix, length)
+            : input.peekFully(prefix, 0, length, true);
+        if (available) depth = Av1BitDepthProbe.fromSample(prefix);
+      } catch (IOException | RuntimeException ignored) {
+        // A failed probe must not replace the ordinary sample read or prevent playback.
+        return;
+      } finally {
+        if (zlibSampleSource == null) input.resetPeekPosition();
+      }
+    }
+    if (depth == 0) return;
+    track.plusAv1SamplesToCheck = 0;
+    // Do not change the high-bit-depth decoder path; only refine unknown eligible 8-bit SDR.
+    if (depth != 8) return;
+    ColorInfo color = format.colorInfo.buildUpon()
+        .setLumaBitdepth(8).setChromaBitdepth(8).build();
+    track.format = format.buildUpon().setColorInfo(color).build();
+    track.output.format(track.format);
+    Log.i(TAG, "NRSP_AV1: confirmed 8-bit SDR from AV1 header");
   }
 
   /**
@@ -3196,6 +3245,7 @@ public class MatroskaExtractor implements Extractor {
     public boolean isHevc;
     // Leading HEVC samples still to scan for an alternative transfer SEI.
     public int hevcAlternativeTransferSamplesToCheck = MAX_HEVC_ALTERNATIVE_TRANSFER_SAMPLES;
+    public int plusAv1SamplesToCheck = 24;
 
     /** Builds the {@link Format} for the track. */
     @RequiresNonNull("codecId")
