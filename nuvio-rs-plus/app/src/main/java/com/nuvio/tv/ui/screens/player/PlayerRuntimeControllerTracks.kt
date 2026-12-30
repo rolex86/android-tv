@@ -1721,21 +1721,12 @@ internal fun PlayerRuntimeController.tryAutoSelectPreferredSubtitleFromAvailable
     val preferredTargets = subtitleLanguageTargets()
     val primaryTarget = preferredTargets.firstOrNull()
 
-    if (autoSubtitleSelected) {
-        val currentSelectedLang = when {
-            state.selectedAddonSubtitle != null -> state.selectedAddonSubtitle?.lang
-            state.selectedSubtitleTrackIndex >= 0 -> state.subtitleTracks.getOrNull(state.selectedSubtitleTrackIndex)?.language
-            else -> null
-        }
-        val isPrimarySatisfied = primaryTarget != null && currentSelectedLang != null &&
-            PlayerSubtitleUtils.matchesLanguageCode(currentSelectedLang, primaryTarget)
-        val hasBetterAddonMatch = !isPrimarySatisfied && primaryTarget != null &&
-            state.addonSubtitles.any { PlayerSubtitleUtils.matchesLanguageCode(it.lang, primaryTarget) }
-
-        if (!hasBetterAddonMatch) return
-    }
-    val selectedAudioTrack = selectedAudioTrackForSubtitleMatching(state)
+    val selectedAudioTrack = state.audioTracks.firstOrNull { it.isSelected }
     val useForcedSubtitles = state.subtitleStyle.useForcedSubtitles
+    if (selectedAudioTrack == null && (preferredTargets.isNotEmpty() || useForcedSubtitles)) {
+        Log.d(PlayerRuntimeController.TAG, "AUTO_SUB defer: actual audio selection not ready")
+        return
+    }
     val audioAwareDecision = PlusAudioAwareSubtitleRules.resolve(
         useForcedSubtitles = useForcedSubtitles,
         preferredTargets = preferredTargets,
@@ -1757,24 +1748,61 @@ internal fun PlayerRuntimeController.tryAutoSelectPreferredSubtitleFromAvailable
     val forcedTarget = audioAwareDecision.forcedTarget
     val forcedOnly = audioAwareDecision.forcedOnly
     val targets = audioAwareDecision.targets
+    val previousDecision = lastAudioAwareSubtitleDecision
+    val decisionChanged = previousDecision != audioAwareDecision
+    lastAudioAwareSubtitleDecision = audioAwareDecision
+    // Do not lock in an automatic full-subtitle choice from a previous audio track.
+    if (decisionChanged) autoSubtitleSelected = false
+    val activeInternal = state.subtitleTracks.getOrNull(state.selectedSubtitleTrackIndex)
+    val activeAddon = state.selectedAddonSubtitle
+    val wrongSubtitleActive = audioAwareDecision.suppressFullSubtitles && (
+        (activeInternal != null && (!forcedOnly || !activeInternal.isForced ||
+            !subtitleTrackMatchesLanguage(activeInternal, forcedTarget.orEmpty()))) ||
+        (activeAddon != null && (!forcedOnly || !addonSubtitleIsForced(activeAddon) ||
+            !addonSubtitleMatchesLanguage(activeAddon, forcedTarget.orEmpty())))
+    )
+    if (audioAwareDecision.suppressFullSubtitles &&
+        (wrongSubtitleActive || (decisionChanged && previousDecision != null))) {
+        mpvAddonSubtitleSelectionJob?.cancel()
+        mpvAddonSubtitleSelectionJob = null
+        pendingAddonSubtitleLanguage = null
+        pendingAddonSubtitleTrackId = null
+        if (wrongSubtitleActive) disableSubtitles()
+        autoSubtitleSelected = false
+    }
+    if (targets.isEmpty()) {
+        autoSubtitleSelected = true
+        val latest = _uiState.value
+        val hasSelection = latest.selectedSubtitleTrackIndex >= 0 || latest.selectedAddonSubtitle != null
+        val exoTextEnabled = _exoPlayer?.trackSelectionParameters?.disabledTrackTypes?.contains(C.TRACK_TYPE_TEXT) == false
+        if (hasSelection || exoTextEnabled || (isUsingMpvEngine() && decisionChanged)) {
+            mpvAddonSubtitleSelectionJob?.cancel()
+            mpvAddonSubtitleSelectionJob = null
+            pendingAddonSubtitleLanguage = null
+            pendingAddonSubtitleTrackId = null
+            disableSubtitles()
+        }
+        Log.d(PlayerRuntimeController.TAG, "AUTO_SUB stop: no automatic subtitles for selected audio")
+        return
+    }
+
+    if (autoSubtitleSelected && !wrongSubtitleActive) {
+        val currentSelectedLang = activeAddon?.lang ?: activeInternal?.language
+        val target = targets.first()
+        val isPrimarySatisfied = currentSelectedLang != null &&
+            PlayerSubtitleUtils.matchesLanguageCode(currentSelectedLang, target)
+        val hasBetterAddonMatch = !isPrimarySatisfied && state.addonSubtitles.any {
+            PlayerSubtitleUtils.matchesLanguageCode(it.lang, target) &&
+                (!forcedOnly || addonSubtitleIsForced(it))
+        }
+        if (!hasBetterAddonMatch || mpvAddonSubtitleSelectionJob?.isActive == true) return
+    }
     Log.d(
         PlayerRuntimeController.TAG,
         "AUTO_SUB eval: targets=$targets, forcedOnly=$forcedOnly, selectedAudio=${selectedAudioTrack?.language}/${selectedAudioTrack?.name}, scannedText=$hasScannedTextTracksOnce, " +
             "internalCount=${state.subtitleTracks.size}, selectedInternal=${state.selectedSubtitleTrackIndex}, " +
             "addonCount=${state.addonSubtitles.size}, selectedAddon=${state.selectedAddonSubtitle?.lang}"
     )
-    if (useForcedSubtitles && selectedAudioTrack == null) {
-        Log.d(PlayerRuntimeController.TAG, "AUTO_SUB defer: selected audio track unknown")
-        return
-    }
-    if (targets.isEmpty()) {
-        autoSubtitleSelected = true
-        Log.d(PlayerRuntimeController.TAG, "AUTO_SUB stop: preferred=none")
-        if (isUsingMpvEngine()) {
-            mpvView?.disableSubtitles()
-        }
-        return
-    }
 
     val internalIndex = findBestInternalSubtitleTrackIndex(
         subtitleTracks = state.subtitleTracks,
@@ -1885,8 +1913,8 @@ internal fun PlayerRuntimeController.tryAutoSelectPreferredSubtitleFromAvailable
             }
         }
         autoSubtitleSelected = true
-        val currentInternal = state.selectedSubtitleTrackIndex
-        val currentAddon = state.selectedAddonSubtitle
+        val currentInternal = _uiState.value.selectedSubtitleTrackIndex
+        val currentAddon = _uiState.value.selectedAddonSubtitle
         if (currentInternal != internalIndex || currentAddon != null) {
             Log.d(PlayerRuntimeController.TAG, "AUTO_SUB pick internal index=$internalIndex lang=${state.subtitleTracks[internalIndex].language}")
             selectSubtitleTrack(internalIndex)
@@ -1905,8 +1933,9 @@ internal fun PlayerRuntimeController.tryAutoSelectPreferredSubtitleFromAvailable
         }
         if (state.isLoadingAddonSubtitles) {
             // Disable any non-forced subtitle ExoPlayer auto-selected while we wait.
-            val hasNonForcedSubtitleActive = state.selectedSubtitleTrackIndex >= 0 &&
-                state.subtitleTracks.getOrNull(state.selectedSubtitleTrackIndex)?.isForced != true
+            val latest = _uiState.value
+            val hasNonForcedSubtitleActive = latest.selectedSubtitleTrackIndex >= 0 &&
+                latest.subtitleTracks.getOrNull(latest.selectedSubtitleTrackIndex)?.isForced != true
             if (hasNonForcedSubtitleActive) {
                 Log.d(PlayerRuntimeController.TAG, "AUTO_SUB forced: disabling non-forced subtitle while addons load")
                 disableSubtitles()

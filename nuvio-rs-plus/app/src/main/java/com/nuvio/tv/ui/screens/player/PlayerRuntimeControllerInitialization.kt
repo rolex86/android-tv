@@ -186,6 +186,7 @@ internal fun PlayerRuntimeController.initializePlayer(
                 startupEngineFailoverTriggered = false
             }
             autoSubtitleSelected = false
+            lastAudioAwareSubtitleDecision = null
             hasScannedTextTracksOnce = false
             lastPlaybackDiagnosticsForReport = LastPlaybackDiagnostics.EMPTY
             lastPlaybackIssueError = null
@@ -2148,6 +2149,7 @@ internal suspend fun PlayerRuntimeController.prepareStartupSubtitles(): StartupS
 
 internal fun PlayerRuntimeController.resetAddonSubtitleStateForNewStream() {
     autoSubtitleSelected = subtitleDisabledByPersistedPreference || subtitleAddonRestoredByPersistedPreference
+    lastAudioAwareSubtitleDecision = null
     isUserExplicitSubtitleSelection = false
     hasScannedTextTracksOnce = false
     pendingAddonSubtitleLanguage = null

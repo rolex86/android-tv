@@ -14,6 +14,7 @@ internal object PlusAudioAwareSubtitleRules {
     data class Decision(
         val forcedTarget: String?,
         val targets: List<String>,
+        val suppressFullSubtitles: Boolean = false,
     ) {
         val forcedOnly: Boolean get() = forcedTarget != null
     }
@@ -33,9 +34,14 @@ internal object PlusAudioAwareSubtitleRules {
         }
         val targets = when {
             forcedTarget != null -> listOf(forcedTarget)
+            primaryTarget != null && selectedAudioMatchesPrimaryTarget -> emptyList()
             primaryTarget != null -> preferredTargets
             else -> emptyList()
         }
-        return Decision(forcedTarget = forcedTarget, targets = targets)
+        return Decision(
+            forcedTarget = forcedTarget,
+            targets = targets,
+            suppressFullSubtitles = (primaryTarget != null && selectedAudioMatchesPrimaryTarget) || forcedTarget != null,
+        )
     }
 }

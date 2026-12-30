@@ -44,7 +44,7 @@ class PlusAudioAwareSubtitleRulesTest {
     }
 
     @Test
-    fun forcedDisabledNeverCreatesForcedRule() {
+    fun matchingAudioWithoutForcedSubtitlesSuppressesFullSubtitles() {
         val decision = PlusAudioAwareSubtitleRules.resolve(
             useForcedSubtitles = false,
             preferredTargets = listOf("cs"),
@@ -52,6 +52,34 @@ class PlusAudioAwareSubtitleRulesTest {
             fallbackForcedTarget = "cs",
         )
         assertFalse(decision.forcedOnly)
-        assertEquals(listOf("cs"), decision.targets)
+        assertTrue(decision.suppressFullSubtitles)
+        assertTrue(decision.targets.isEmpty())
+    }
+
+    @Test
+    fun foreignAudioStillUsesFullSubtitlesWhenForcedDisabled() {
+        val decision = PlusAudioAwareSubtitleRules.resolve(false, listOf("cs", "en"), false, null)
+        assertFalse(decision.suppressFullSubtitles)
+        assertEquals(listOf("cs", "en"), decision.targets)
+    }
+
+    @Test
+    fun switchingActualAudioChangesPolicyInBothDirections() {
+        for (forced in listOf(false, true)) {
+            val foreign = PlusAudioAwareSubtitleRules.resolve(forced, listOf("cs"), false, null)
+            val native = PlusAudioAwareSubtitleRules.resolve(forced, listOf("cs"), true, null)
+            assertFalse(foreign == native)
+            assertTrue(native.suppressFullSubtitles)
+            assertEquals(forced, native.forcedOnly)
+            assertEquals(if (forced) listOf("cs") else emptyList<String>(), native.targets)
+            assertEquals(foreign, PlusAudioAwareSubtitleRules.resolve(forced, listOf("cs"), false, null))
+        }
+    }
+
+    @Test
+    fun noneRemainsNoneWhenForcedDisabled() {
+        val decision = PlusAudioAwareSubtitleRules.resolve(false, emptyList(), false, "cs")
+        assertTrue(decision.targets.isEmpty())
+        assertFalse(decision.forcedOnly)
     }
 }

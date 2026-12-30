@@ -278,6 +278,7 @@ jobs:
             --tests 'com.nuvio.tv.core.player.recovery.AutoSourceRecoveryPlanTest' \
             --tests 'com.nuvio.tv.data.trailer.TrailerChunkCursorTest' \
             --tests 'com.nuvio.tv.ui.screens.player.PlusAv1GlOutputPolicyTest' \
+            --tests 'com.nuvio.tv.ui.screens.player.PlusAudioAwareSubtitleRulesTest' \
             --tests 'com.nuvio.tv.core.player.dvmkv.Av1BitDepthProbeTest' \
             --stacktrace --console=plain
 

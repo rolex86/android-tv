@@ -9,6 +9,8 @@ import com.nuvio.tv.domain.model.Subtitle
 import com.nuvio.tv.ui.screens.player.aisubtitles.AiSubtitleFileStore
 import com.nuvio.tv.ui.screens.player.aisubtitles.isAiSubtitle
 import com.nuvio.tv.ui.screens.player.autosync.AutoSyncSyncedSubtitle
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -468,11 +470,14 @@ internal fun PlayerRuntimeController.selectAddonSubtitle(subtitle: Subtitle) {
                 val file = java.io.File(cacheDir, "mpv_${subtitle.id.hashCode()}.$ext")
                 file.writeText(sanitized, Charsets.UTF_8)
                 file.absolutePath
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 Log.w(PlayerRuntimeController.TAG, "Failed to cache normalized subtitle for MPV, falling back to URL", e)
                 subtitle.url
             }
 
+            ensureActive()
             val added = mpvView?.addAndSelectExternalSubtitle(
                 url = localPath,
                 title = trackTitle,
