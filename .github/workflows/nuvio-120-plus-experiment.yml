@@ -65,14 +65,44 @@ jobs:
             git -C "$WORK" diff --name-only --diff-filter=U | tee "$REPORT/conflicts.txt"
             git -C "$WORK" diff --cc > "$REPORT/conflicts.diff"
             git -C "$WORK" ls-files -u > "$REPORT/conflict-blobs.txt"
-            echo 'Unreviewed merge conflicts: no APK will be built.' | tee -a "$GITHUB_STEP_SUMMARY"
-            cat "$REPORT/conflicts.txt" >> "$GITHUB_STEP_SUMMARY"
-            exit 1
+            git -C "$WORK" merge --abort
+          else
+            git -C "$WORK" diff --cached --stat > "$REPORT/merged-stat.txt"
+            git -C "$WORK" merge --abort
           fi
-          git -C "$WORK" diff --cached --stat > "$REPORT/merged-stat.txt"
-          git -C "$WORK" diff --cached --binary > "$REPORT/merged.patch"
+          # Never carry the complete obsolete Reshaped tree into the new base.
+          test "$(git -C "$WORK" rev-parse HEAD)" = "$NUVIO_SHA"
+          test -z "$(git -C "$WORK" status --porcelain)"
+          # First reviewed incremental port: bounded trailer chunks, independent
+          # of the old player, settings and diagnostics architecture.
+          SRC="$RUNNER_TEMP/plus-snapshot/nuvio-rs-plus"
+          for file in \
+            app/src/main/java/com/nuvio/tv/data/trailer/TrailerChunkCursor.kt \
+            app/src/main/java/com/nuvio/tv/data/trailer/YoutubeChunkedDataSourceFactory.kt \
+            app/src/test/java/com/nuvio/tv/data/trailer/TrailerChunkCursorTest.kt
+          do
+            test -f "$SRC/$file"
+            mkdir -p "$WORK/$(dirname "$file")"
+            cp "$SRC/$file" "$WORK/$file"
+          done
+          python3 - "$WORK" <<'PY'
+          from pathlib import Path
+          import sys
+          p = Path(sys.argv[1]) / "app/src/main/java/com/nuvio/tv/data/trailer/YoutubeChunkedDataSourceFactory.kt"
+          s = p.read_text()
+          old = "import com.nuvio.tv.core.diagnostics.RemoteDebugConsole"
+          assert s.count(old) == 1
+          s = s.replace(old, "import android.util.Log")
+          assert s.count('RemoteDebugConsole.record("TRAILER",') == 3
+          s = s.replace('RemoteDebugConsole.record("TRAILER",', 'Log.d("NRSP-Trailer",')
+          p.write_text(s)
+          PY
+          git -C "$WORK" add -A
           git -C "$WORK" diff --cached --check
-          git -C "$WORK" commit --allow-empty -m "Official 1.2.0 with NRSP changes"
+          git -C "$WORK" diff --cached --stat | tee "$REPORT/ported-stat.txt"
+          git -C "$WORK" diff --cached --binary > "$REPORT/ported.patch"
+          git -C "$WORK" commit -m "Port NRSP bounded trailer chunks onto Nuvio 1.2.0"
+          echo 'Phase 1: official 1.2.0 + bounded trailer chunks; other Plus features not ported yet.' >> "$GITHUB_STEP_SUMMARY"
 
       - name: Isolate package and disable the updater
         shell: bash
