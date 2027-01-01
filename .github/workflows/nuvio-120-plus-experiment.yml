@@ -97,12 +97,89 @@ jobs:
           s = s.replace('RemoteDebugConsole.record("TRAILER",', 'Log.d("NRSP-Trailer",')
           p.write_text(s)
           PY
+          python3 - "$WORK" "$SRC" <<'PY'
+          from pathlib import Path
+          import sys, shutil
+          root, src = map(Path, sys.argv[1:])
+          base = "app/src/main/java/com/nuvio/tv/"
+          test = "app/src/test/java/com/nuvio/tv/"
+          def copy(rel):
+              p = root / rel
+              p.parent.mkdir(parents=True, exist_ok=True)
+              shutil.copyfile(src / rel, p)
+          def edit(rel, old, new, count=1):
+              p = root / rel
+              s = p.read_text()
+              assert s.count(old) == count, (rel, old[:100], s.count(old))
+              p.write_text(s.replace(old,new))
+          for rel in [
+              base+"ui/screens/player/PlusAudioAwareSubtitleRules.kt",
+              test+"ui/screens/player/PlusAudioAwareSubtitleRulesTest.kt",
+              base+"core/streams/StreamAudioLanguageHint.kt",
+              base+"ui/screens/stream/CzechStreamAudioHint.kt",
+              test+"ui/screens/stream/CzechStreamAudioHintTest.kt",
+              base+"core/player/StreamAutoPlayContinuity.kt",
+              test+"core/player/StreamAutoPlayContinuityTest.kt",
+          ]:
+              copy(rel)
+          edit(base+"ui/screens/player/PlayerRuntimeControllerTracks.kt", "    if (autoSubtitleSelected) {\n        val currentSelectedLang = when {\n            state.selectedAddonSubtitle != null -> state.selectedAddonSubtitle?.lang\n            state.selectedSubtitleTrackIndex >= 0 -> state.subtitleTracks.getOrNull(state.selectedSubtitleTrackIndex)?.language\n            else -> null\n        }\n        val isPrimarySatisfied = primaryTarget != null && currentSelectedLang != null &&\n            PlayerSubtitleUtils.matchesLanguageCode(currentSelectedLang, primaryTarget)\n        val hasBetterAddonMatch = !isPrimarySatisfied && primaryTarget != null &&\n            state.addonSubtitles.any { PlayerSubtitleUtils.matchesLanguageCode(it.lang, primaryTarget) }\n\n        if (!hasBetterAddonMatch) return\n    }\n    val selectedAudioTrack = selectedAudioTrackForSubtitleMatching(state)\n    val useForcedSubtitles = state.subtitleStyle.useForcedSubtitles\n    val forcedTarget = when {\n        !useForcedSubtitles -> null\n        primaryTarget != null && selectedAudioTrack != null && audioMatchesSubtitleTargetForForced(selectedAudioTrack, primaryTarget) ->\n            primaryTarget\n        primaryTarget == null &&\n            selectedAudioTrack != null &&\n            selectedAudioMatchesResolvedPreferredAudio(selectedAudioTrack) ->\n            selectedAudioLanguageTarget(selectedAudioTrack)\n        else -> null\n    }\n    val forcedOnly = forcedTarget != null\n    val targets = when {\n        forcedTarget != null -> listOf(forcedTarget)\n        primaryTarget != null -> preferredTargets\n        else -> emptyList()\n    }\n    Log.d(\n        PlayerRuntimeController.TAG,\n        \"AUTO_SUB eval: targets=$targets, forcedOnly=$forcedOnly, selectedAudio=${selectedAudioTrack?.language}/${selectedAudioTrack?.name}, scannedText=$hasScannedTextTracksOnce, \" +\n            \"internalCount=${state.subtitleTracks.size}, selectedInternal=${state.selectedSubtitleTrackIndex}, \" +\n            \"addonCount=${state.addonSubtitles.size}, selectedAddon=${state.selectedAddonSubtitle?.lang}\"\n    )\n    if (useForcedSubtitles && selectedAudioTrack == null) {\n        Log.d(PlayerRuntimeController.TAG, \"AUTO_SUB defer: selected audio track unknown\")\n        return\n    }\n    if (targets.isEmpty()) {\n        autoSubtitleSelected = true\n        Log.d(PlayerRuntimeController.TAG, \"AUTO_SUB stop: preferred=none\")\n        if (isUsingMpvEngine()) {\n            mpvView?.disableSubtitles()\n        }\n        return\n    }\n\n", "    val selectedAudioTrack = state.audioTracks.firstOrNull { it.isSelected }\n    val useForcedSubtitles = state.subtitleStyle.useForcedSubtitles\n    if (selectedAudioTrack == null && (preferredTargets.isNotEmpty() || useForcedSubtitles)) {\n        Log.d(PlayerRuntimeController.TAG, \"AUTO_SUB defer: actual audio selection not ready\")\n        return\n    }\n    val audioAwareDecision = PlusAudioAwareSubtitleRules.resolve(\n        useForcedSubtitles = useForcedSubtitles,\n        preferredTargets = preferredTargets,\n        selectedAudioMatchesPrimaryTarget =\n            primaryTarget != null &&\n                selectedAudioTrack != null &&\n                audioMatchesSubtitleTargetForForced(selectedAudioTrack, primaryTarget),\n        fallbackForcedTarget =\n            if (\n                primaryTarget == null &&\n                selectedAudioTrack != null &&\n                selectedAudioMatchesResolvedPreferredAudio(selectedAudioTrack)\n            ) {\n                selectedAudioLanguageTarget(selectedAudioTrack)\n            } else {\n                null\n            },\n    )\n    val forcedTarget = audioAwareDecision.forcedTarget\n    val forcedOnly = audioAwareDecision.forcedOnly\n    val targets = audioAwareDecision.targets\n    val previousDecision = lastAudioAwareSubtitleDecision\n    val decisionChanged = previousDecision != audioAwareDecision\n    lastAudioAwareSubtitleDecision = audioAwareDecision\n    // Do not lock in an automatic full-subtitle choice from a previous audio track.\n    if (decisionChanged) autoSubtitleSelected = false\n    val activeInternal = state.subtitleTracks.getOrNull(state.selectedSubtitleTrackIndex)\n    val activeAddon = state.selectedAddonSubtitle\n    val wrongSubtitleActive = audioAwareDecision.suppressFullSubtitles && (\n        (activeInternal != null && (!forcedOnly || !activeInternal.isForced ||\n            !subtitleTrackMatchesLanguage(activeInternal, forcedTarget.orEmpty()))) ||\n        (activeAddon != null && (!forcedOnly || !addonSubtitleIsForced(activeAddon) ||\n            !addonSubtitleMatchesLanguage(activeAddon, forcedTarget.orEmpty())))\n    )\n    if (audioAwareDecision.suppressFullSubtitles &&\n        (wrongSubtitleActive || (decisionChanged && previousDecision != null))) {\n        mpvAddonSubtitleSelectionJob?.cancel()\n        mpvAddonSubtitleSelectionJob = null\n        pendingAddonSubtitleLanguage = null\n        pendingAddonSubtitleTrackId = null\n        if (wrongSubtitleActive) disableSubtitles()\n        autoSubtitleSelected = false\n    }\n    if (targets.isEmpty()) {\n        autoSubtitleSelected = true\n        val latest = _uiState.value\n        val hasSelection = latest.selectedSubtitleTrackIndex >= 0 || latest.selectedAddonSubtitle != null\n        val exoTextEnabled = _exoPlayer?.trackSelectionParameters?.disabledTrackTypes?.contains(C.TRACK_TYPE_TEXT) == false\n        if (hasSelection || exoTextEnabled || (isUsingMpvEngine() && decisionChanged)) {\n            mpvAddonSubtitleSelectionJob?.cancel()\n            mpvAddonSubtitleSelectionJob = null\n            pendingAddonSubtitleLanguage = null\n            pendingAddonSubtitleTrackId = null\n            disableSubtitles()\n        }\n        Log.d(PlayerRuntimeController.TAG, \"AUTO_SUB stop: no automatic subtitles for selected audio\")\n        return\n    }\n\n    if (autoSubtitleSelected && !wrongSubtitleActive) {\n        val currentSelectedLang = activeAddon?.lang ?: activeInternal?.language\n        val target = targets.first()\n        val isPrimarySatisfied = currentSelectedLang != null &&\n            PlayerSubtitleUtils.matchesLanguageCode(currentSelectedLang, target)\n        val hasBetterAddonMatch = !isPrimarySatisfied && state.addonSubtitles.any {\n            PlayerSubtitleUtils.matchesLanguageCode(it.lang, target) &&\n                (!forcedOnly || addonSubtitleIsForced(it))\n        }\n        if (!hasBetterAddonMatch || mpvAddonSubtitleSelectionJob?.isActive == true) return\n    }\n    Log.d(\n        PlayerRuntimeController.TAG,\n        \"AUTO_SUB eval: targets=$targets, forcedOnly=$forcedOnly, selectedAudio=${selectedAudioTrack?.language}/${selectedAudioTrack?.name}, scannedText=$hasScannedTextTracksOnce, \" +\n            \"internalCount=${state.subtitleTracks.size}, selectedInternal=${state.selectedSubtitleTrackIndex}, \" +\n            \"addonCount=${state.addonSubtitles.size}, selectedAddon=${state.selectedAddonSubtitle?.lang}\"\n    )\n\n")
+          edit(base+"ui/screens/player/PlayerRuntimeController.kt", "    internal var autoSubtitleSelected: Boolean = false", "    internal var autoSubtitleSelected: Boolean = false\n    internal var lastAudioAwareSubtitleDecision: PlusAudioAwareSubtitleRules.Decision? = null")
+          edit(base+"ui/screens/player/PlayerRuntimeControllerInitialization.kt", "            autoSubtitleSelected = false\n", "            autoSubtitleSelected = false\n            lastAudioAwareSubtitleDecision = null\n")
+          edit(base+"ui/screens/player/PlayerRuntimeControllerInitialization.kt", "    autoSubtitleSelected = subtitleDisabledByPersistedPreference || subtitleAddonRestoredByPersistedPreference", "    autoSubtitleSelected = subtitleDisabledByPersistedPreference || subtitleAddonRestoredByPersistedPreference\n    lastAudioAwareSubtitleDecision = null")
+          edit(base+"ui/screens/stream/StreamScreen.kt", "    val streamDescription = remember(stream) { stream.getDisplayDescription() }", "    val streamDescription = remember(stream) { stream.getDisplayDescription() }\n    val likelyCzechAudio = remember(stream) { CzechStreamAudioHint.isLikelyCzechAudio(stream) }")
+          edit(base+"ui/screens/stream/StreamScreen.kt", "                    if (label != null) {\n                        Text(\n                            text = label,", "                    if (likelyCzechAudio) {\n                        Text(text = \"\U0001f1e8\U0001f1ff CZ\", style = MaterialTheme.typography.labelMedium, color = NuvioTheme.colors.Secondary, maxLines = 1)\n                    }\n                    if (label != null) {\n                        Text(\n                            text = label,")
+          # Copy only the additional filename-family matcher, keeping official methods intact.
+          rel = base+"core/player/FilenameEpisodeMatcher.kt"
+          s = (src/rel).read_text()
+          i = s.index("    /**\n     * Matches consecutive episodes")
+          j = s.index("    private interface EpisodePattern", i)
+          edit(rel, "    private interface EpisodePattern", s[i:j]+"    private interface EpisodePattern")
+          edit(base+"ui/util/LanguageUtils.kt", '    "cze" to "cs",', '    "cze" to "cs",\n    "cz" to "cs",')
+          # Restrict the selector to user filters even for a remembered binge group.
+          rel = base+"core/player/StreamAutoPlaySelector.kt"
+          edit(rel, "        if (streams.isEmpty()) return null", "        if (mode == StreamAutoPlayMode.MANUAL || streams.isEmpty()) return null")
+          edit(rel, "val bingeGroupMatch = selectBingeGroupMatch(streams, targetBingeGroup)", "val bingeGroupMatch = selectBingeGroupMatch(candidateStreams, targetBingeGroup)")
+          # Apply the tested language/provider policy before every next-episode selection path.
+          rel = base+"ui/screens/player/PlayerRuntimeControllerStreams.kt"
+          p = root/rel
+          s = p.read_text()
+          i=s.index("internal fun PlayerRuntimeController.playNextEpisode(")
+          j=s.index("            fun recordSelection(candidate: Stream)",i)
+          part=s[i:j]
+          anchor="            var selectedStream: Stream? = null"
+          addition="""            val continuity = com.nuvio.tv.core.player.StreamAutoPlayContinuity(
+                          preferredProvider = currentAddonName,
+                          preferredLanguages = listOfNotNull(state.audioTracks.firstOrNull { it.isSelected }?.language,
+                              playerSettings.preferredAudioLanguage.takeUnless { it.equals("original", true) || it.equals("device", true) },
+                              contentLanguage.takeIf { playerSettings.preferredAudioLanguage.equals("original", true) }),
+                          preferredBingeGroup = currentStreamBingeGroup,
+                          currentFilename = currentFilename,
+                          currentSeason = state.currentSeason,
+                          currentEpisode = state.currentEpisode,
+                          nextSeason = nextVideo.season,
+                          nextEpisode = nextVideo.episode,
+                      )
+                      fun continuityCandidates(streams: List<Stream>): List<Stream> =
+                          com.nuvio.tv.core.player.StreamAutoPlayContinuityPolicy.bestCandidates(streams, continuity)
+          
+          """
+          assert part.count(anchor)==1
+          part=part.replace(anchor,addition+anchor)
+          assert part.count("val allStreams = orderedStreams.flattenInSearchOrder()")==2
+          part=part.replace("val allStreams = orderedStreams.flattenInSearchOrder()", "val allStreams = continuityCandidates(orderedStreams.flattenInSearchOrder())")
+          assert part.count("return orderedStreams.flattenInSearchOrder().firstOrNull")==1
+          part=part.replace("return orderedStreams.flattenInSearchOrder().firstOrNull", "return continuityCandidates(orderedStreams.flattenInSearchOrder()).firstOrNull")
+          part=part.replace("data.withoutAddonsWhenContinuingPlugin(currentStreamBingeGroup)", "data")
+          s=s[:i]+part+s[j:]
+          s=s.replace("continuePluginOnly = continuingPlugin,", "continuePluginOnly = false,")
+          p.write_text(s)
+          PY
           git -C "$WORK" add -A
           git -C "$WORK" diff --cached --check
           git -C "$WORK" diff --cached --stat | tee "$REPORT/ported-stat.txt"
           git -C "$WORK" diff --cached --binary > "$REPORT/ported.patch"
-          git -C "$WORK" commit -m "Port NRSP bounded trailer chunks onto Nuvio 1.2.0"
-          echo 'Phase 1: official 1.2.0 + bounded trailer chunks; other Plus features not ported yet.' >> "$GITHUB_STEP_SUMMARY"
+          git -C "$WORK" commit -m "Port NRSP language, continuity and trailer policies onto Nuvio 1.2.0"
+          echo 'Official 1.2.0 + trailer fix, audio-aware subtitles, CZ badges, next-episode continuity and manual selection policy. AV1 and remote diagnostics not ported.' >> "$GITHUB_STEP_SUMMARY"
 
       - name: Isolate package and disable the updater
         shell: bash
