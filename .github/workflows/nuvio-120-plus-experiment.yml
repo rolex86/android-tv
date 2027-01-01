@@ -1,0 +1,185 @@
+name: Nuvio 1.2.0 Plus isolated experiment
+
+on:
+  push:
+    branches:
+      - experiment/nuvio-1.2.0-plus
+    paths:
+      - .github/workflows/nuvio-120-plus-experiment.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: nuvio-120-plus-experiment
+  cancel-in-progress: false
+
+jobs:
+  experiment:
+    if: github.ref == 'refs/heads/experiment/nuvio-1.2.0-plus'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      PLUS_SHA: 4654640abfbd001f92111109638229a3ad1ded9f
+      RS_SHA: 493558de03d75fca50d3228a3b57e607a44af5af
+      NUVIO_SHA: b1033f1ab6055b042081c66c7761e8a28e94fe30
+      CI_USE_DEBUG_SIGNING: 'true'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Reconstruct Plus changes and merge onto official stable
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/nrsp-report"
+          REPORT="$RUNNER_TEMP/nrsp-report"
+          WORK="$RUNNER_TEMP/nuvio-experiment"
+          git worktree add --detach "$RUNNER_TEMP/plus-snapshot" "$PLUS_SHA"
+          git init "$WORK"
+          git -C "$WORK" remote add official https://github.com/NuvioMedia/NuvioTV.git
+          git -C "$WORK" remote add reshaped https://github.com/DavidVamaiotu/NuvioTV-Reshaped.git
+          git -C "$WORK" fetch --no-tags official refs/tags/1.2.0
+          git -C "$WORK" fetch --no-tags reshaped refs/tags/1.1.0-beta.9-autosync.1
+          git -C "$WORK" cat-file -e "$NUVIO_SHA^{commit}"
+          git -C "$WORK" cat-file -e "$RS_SHA^{commit}"
+          git -C "$WORK" config user.name "NRSP experiment"
+          git -C "$WORK" config user.email "nrsp-experiment@users.noreply.github.com"
+          git -C "$WORK" switch --detach "$RS_SHA"
+          rsync -a --delete --exclude=.git "$RUNNER_TEMP/plus-snapshot/nuvio-rs-plus/" "$WORK/"
+          git -C "$WORK" add -A
+          git -C "$WORK" commit --allow-empty -m "Reconstructed NRSP snapshot"
+          PLUS_TREE="$(git -C "$WORK" rev-parse HEAD)"
+          BASE="$(git -C "$WORK" merge-base "$NUVIO_SHA" "$PLUS_TREE")"
+          printf 'Official: %s\nRS baseline: %s\nNRSP snapshot: %s\nCommon ancestor: %s\n' "$NUVIO_SHA" "$RS_SHA" "$PLUS_SHA" "$BASE" | tee "$REPORT/revisions.txt"
+          git -C "$WORK" diff --stat "$RS_SHA" "$PLUS_TREE" > "$REPORT/plus-only-stat.txt"
+          git -C "$WORK" diff --name-status "$RS_SHA" "$PLUS_TREE" > "$REPORT/plus-only-files.txt"
+          git -C "$WORK" diff --name-status "$BASE" "$RS_SHA" > "$REPORT/reshaped-files.txt"
+          git -C "$WORK" diff --name-status "$BASE" "$NUVIO_SHA" > "$REPORT/official-files.txt"
+          git -C "$WORK" diff --binary "$RS_SHA" "$PLUS_TREE" > "$REPORT/plus-only.patch"
+          git -C "$WORK" switch --detach "$NUVIO_SHA"
+          if ! git -C "$WORK" merge --no-ff --no-commit "$PLUS_TREE"; then
+            git -C "$WORK" diff --name-only --diff-filter=U | tee "$REPORT/conflicts.txt"
+            git -C "$WORK" diff --cc > "$REPORT/conflicts.diff"
+            git -C "$WORK" ls-files -u > "$REPORT/conflict-blobs.txt"
+            echo 'Unreviewed merge conflicts: no APK will be built.' | tee -a "$GITHUB_STEP_SUMMARY"
+            cat "$REPORT/conflicts.txt" >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
+          git -C "$WORK" diff --cached --stat > "$REPORT/merged-stat.txt"
+          git -C "$WORK" diff --cached --binary > "$REPORT/merged.patch"
+          git -C "$WORK" diff --cached --check
+          git -C "$WORK" commit --allow-empty -m "Official 1.2.0 with NRSP changes"
+
+      - name: Isolate package and disable the updater
+        shell: bash
+        working-directory: ${{ runner.temp }}/nuvio-experiment
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import re
+          from pathlib import Path
+          p = Path("app/build.gradle.kts")
+          s = p.read_text()
+          s, count = re.subn(r'(?m)^([ \t]*)applicationId\s*=\s*"[^"]+"', r'\1applicationId = "com.rolex86.nuvio120plus.test"', s, count=1)
+          assert count == 1, "Could not isolate default application id"
+          s, count = re.subn(r'(?m)^([ \t]*)versionName\s*=\s*"[^"]+"', r'\1versionName = "1.2.0-plus-test"', s, count=1)
+          assert count == 1
+          s, count = re.subn(r'(buildConfigField\("boolean",\s*"FEATURE_IN_APP_UPDATES_ENABLED",\s*)"true"(\))', r'\1"false"\2', s)
+          assert count >= 1, "Updater flag not found"
+          p.write_text(s)
+          for p in Path("app/src").glob("*/res/values*/strings.xml"):
+              s = p.read_text()
+              s = re.sub(r'(<string\s+name="app_name"[^>]*>).*?(</string>)', r'\1Nuvio 1.2 Plus TEST\2', s)
+              p.write_text(s)
+          PY
+
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Install Android SDK
+        shell: bash
+        run: |
+          set -euo pipefail
+          SDKMANAGER="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          yes | "$SDKMANAGER" --licenses >/dev/null || true
+          "$SDKMANAGER" "platform-tools" "platforms;android-36" "build-tools;36.0.0" "ndk;29.0.14206865"
+
+      - name: Configure public Nuvio login without production secrets
+        working-directory: ${{ runner.temp }}/nuvio-experiment
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl --fail --silent --show-error --retry 3 https://nuvio.tv/config.js -o "$RUNNER_TEMP/nuvio-config.js"
+          python3 - <<'PY'
+          import json, os, re
+          from pathlib import Path
+          raw = (Path(os.environ["RUNNER_TEMP"]) / "nuvio-config.js").read_text()
+          match = re.search(r'window\.__NUVIO_CONFIG__\s*=\s*(\{.*?\})\s*;?\s*$', raw, re.S)
+          assert match, "Public Nuvio config not found"
+          cfg = json.loads(match.group(1))
+          url = cfg.get("supabaseUrl", "")
+          key = cfg.get("supabaseAnonKey") or cfg.get("supabaseKey")
+          assert url and key
+          props = {
+              "NUVIO_SUPABASE_URL": url,
+              "NUVIO_SUPABASE_ANON_KEY": key,
+              "NUVIO_SUPABASE_FALLBACK_URL": cfg.get("supabaseFallbackUrl") or "",
+              "TV_LOGIN_WEB_BASE_URL": "https://nuvio.tv/tv-login",
+              "DEVICE_LOGIN_WEB_BASE_URL": "https://nuvio.tv/link",
+              "AVATAR_PUBLIC_BASE_URL": url.rstrip("/") + "/storage/v1/object/public/avatars",
+              "INTRODB_API_URL": "https://api.introdb.app/",
+          }
+          body = "".join(f"{k}={v}\n" for k,v in props.items())
+          Path("local.properties").write_text(body)
+          Path("local.dev.properties").write_text(body)
+          PY
+
+      - name: Run unit tests and assemble isolated APK
+        working-directory: ${{ runner.temp }}/nuvio-experiment
+        shell: bash
+        run: |
+          set -euo pipefail
+          chmod +x gradlew
+          ./gradlew :app:testFullReleaseUnitTest :app:assembleFullRelease --no-daemon --stacktrace --console=plain -PprCi=true
+
+      - name: Verify test APK package and signature
+        working-directory: ${{ runner.temp }}/nuvio-experiment
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/nrsp-apk"
+          AAPT="$ANDROID_HOME/build-tools/36.0.0/aapt"
+          SIGNER="$ANDROID_HOME/build-tools/36.0.0/apksigner"
+          count=0
+          while IFS= read -r -d '' apk; do
+            PKG="$("$AAPT" dump badging "$apk" | sed -n "s/^package: name='\([^']*\)'.*/\1/p")"
+            test "$PKG" = "com.rolex86.nuvio120plus.test"
+            "$SIGNER" verify "$apk"
+            cp "$apk" "$RUNNER_TEMP/nrsp-apk/Nuvio120Plus-TEST-$(basename "$apk")"
+            count=$((count+1))
+          done < <(find app/build/outputs/apk/full/release -name '*.apk' -print0)
+          test "$count" -gt 0
+
+      - name: Upload merge evidence (one day)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: nuvio-120-plus-merge-report
+          path: ${{ runner.temp }}/nrsp-report
+          retention-days: 1
+          if-no-files-found: warn
+
+      - name: Upload test APKs only
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: nuvio-120-plus-test-apks
+          path: ${{ runner.temp }}/nrsp-apk/*.apk
+          retention-days: 1
+          if-no-files-found: error
